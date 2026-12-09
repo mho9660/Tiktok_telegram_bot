@@ -31,7 +31,9 @@ def get_tiktok_profile(username):
             url, headers=headers, timeout=20
         )
         response.raise_for_status()
-
+print("TikTok HTTP:", response.status_code)
+print("TikTok HTML length:", len(response.text))
+print("TikTok final URL:", response.url)
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(response.text, "html.parser")
 
