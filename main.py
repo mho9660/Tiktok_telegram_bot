@@ -1,6 +1,7 @@
 
 import os
 import hashlib
+import json
 import requests
 import telebot
 
@@ -40,15 +41,25 @@ def get_tiktok_profile(username):
         timeout=30
     )
 
+    print("RapidAPI HTTP:", response.status_code)
+
     response.raise_for_status()
+
     data = response.json()
-    print("FULL RAPIDAPI RESPONSE:", data)
-    if data.get("status_code") != 0:
+
+    print(
+        "FULL RAPIDAPI RESPONSE:",
+        json.dumps(data, ensure_ascii=False)
+    )
+
+    if str(data.get("status_code")) != "0":
+        print("API returned an unsuccessful status:", data)
         return None
 
-    user = data.get("user", {})
+    user = data.get("user") or {}
 
     if not user:
+        print("API response contains no user data")
         return None
 
     avatar = user.get("avatar_larger") or {}
@@ -123,6 +134,7 @@ def format_profile(profile):
             lines.append(f"{label}: {value}")
 
     private = user.get("private_account")
+
     if private is None:
         private = user.get("is_private")
 
@@ -137,6 +149,13 @@ def format_profile(profile):
     if visibility is not None:
         lines.append(
             f"👁️ إعداد ظهور قائمة المتابعة: {visibility}"
+        )
+
+    verification = user.get("verification_type")
+
+    if verification is not None:
+        lines.append(
+            f"✅ حالة التوثيق: {'موثق' if verification else 'غير موثق'}"
         )
 
     lines.extend([
@@ -158,8 +177,9 @@ def format_profile(profile):
 
     lines.extend([
         "━━━━━━━━━━━━━━",
-        "ℹ️ بعض البيانات مثل المنطقة وتاريخ إنشاء الحساب "
-        "وقائمة الأصدقاء قد لا توفرها الخدمة."
+        "ℹ️ بعض البيانات مثل البريد والهاتف الخاص "
+        "وتاريخ إنشاء الحساب والمنطقة وقائمة الأصدقاء "
+        "قد لا توفرها الخدمة."
     ])
 
     return "\n".join(lines)
@@ -177,12 +197,24 @@ def start(message):
 
 @bot.message_handler(func=lambda message: True)
 def handle_username(message):
+    if not message.text:
+        bot.reply_to(
+            message,
+            "أرسل اسم مستخدم صحيح، مثال: @b4ug"
+        )
+        return
+
     username = message.text.strip()
 
     if username.startswith("@"):
         username = username[1:]
 
-    if not username or " " in username or "/" in username:
+    if (
+        not username
+        or " " in username
+        or "/" in username
+        or username.startswith("@")
+    ):
         bot.reply_to(
             message,
             "أرسل اسم مستخدم صحيح، مثال: @b4ug"
@@ -191,7 +223,7 @@ def handle_username(message):
 
     status = bot.reply_to(
         message,
-        "⏳ جاري جلب جميع المعلومات المتاحة..."
+        "⏳ جاري جلب معلومات الحساب العامة..."
     )
 
     try:
@@ -207,17 +239,21 @@ def handle_username(message):
 
         caption = format_profile(profile)
 
-        if profile["image"]:
-            bot.send_photo(
-                message.chat.id,
-                profile["image"],
-                caption="🖼️ صورة الحساب: @" + username
-            )
+        if profile.get("image"):
+            try:
+                bot.send_photo(
+                    message.chat.id,
+                    profile["image"],
+                    caption=f"🖼️ صورة الحساب: @{username}"
+                )
+            except Exception as image_error:
+                print("Image sending error:", str(image_error))
 
-        bot.send_message(
-            message.chat.id,
-            caption
-        )
+        for start_index in range(0, len(caption), 4000):
+            bot.send_message(
+                message.chat.id,
+                caption[start_index:start_index + 4000]
+            )
 
         bot.delete_message(
             message.chat.id,
@@ -226,6 +262,7 @@ def handle_username(message):
 
     except requests.exceptions.RequestException as error:
         print("API connection error:", str(error))
+
         bot.edit_message_text(
             "⚠️ تعذر الاتصال بخدمة TikTok. حاول مرة أخرى.",
             message.chat.id,
@@ -234,6 +271,7 @@ def handle_username(message):
 
     except Exception as error:
         print("Bot error:", str(error))
+
         bot.edit_message_text(
             "❌ حدث خطأ أثناء جلب المعلومات.",
             message.chat.id,
@@ -249,11 +287,16 @@ def home():
 @app.route("/" + SECRET, methods=["POST"])
 def webhook():
     if request.is_json:
-        update = telebot.types.Update.de_json(
-            request.get_data().decode("utf-8")
-        )
-        bot.process_new_updates([update])
-        return "OK", 200
+        try:
+            update = telebot.types.Update.de_json(
+                request.get_data().decode("utf-8")
+            )
+            bot.process_new_updates([update])
+            return "OK", 200
+
+        except Exception as error:
+            print("Webhook error:", str(error))
+            return "Error", 500
 
     return "Invalid request", 403
 
