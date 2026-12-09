@@ -1,7 +1,9 @@
+
 import os
 import hashlib
 import requests
 import telebot
+from bs4 import BeautifulSoup
 from flask import Flask, request
 
 TOKEN = os.getenv("BOT_TOKEN")
@@ -14,6 +16,7 @@ bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 
 SECRET = hashlib.sha256(TOKEN.encode()).hexdigest()[:32]
+
 
 def get_tiktok_profile(username):
     url = f"https://www.tiktok.com/@{username}"
@@ -30,16 +33,30 @@ def get_tiktok_profile(username):
             url, headers=headers, timeout=20
         )
         response.raise_for_status()
-        print("TikTok HTTP:", response.status_code)
-        print("TikTok HTML length:", len(response.text))
-        print("TikTok final URL:", response.url)
-        from bs4 import BeautifulSoup
-                    soup = BeautifulSoup(response.text, "html.parser")
-            print("PAGE TITLE:", soup.title.string if soup.title else "NOT FOUND", flush=True)
 
-            for tag in soup.find_all("meta"):
-                if tag.get("property") in ["og:title", "og:image", "og:description"]:
-                    print("META:", tag.get("property"), tag.get("content"), flush=True)
+        print("TikTok HTTP:", response.status_code, flush=True)
+        print("TikTok HTML length:", len(response.text), flush=True)
+        print("TikTok final URL:", response.url, flush=True)
+
+        soup = BeautifulSoup(response.text, "html.parser")
+
+        print(
+            "PAGE TITLE:",
+            soup.title.string if soup.title else "NOT FOUND",
+            flush=True
+        )
+
+        for tag in soup.find_all("meta"):
+            if tag.get("property") in [
+                "og:title", "og:image", "og:description"
+            ]:
+                print(
+                    "META:",
+                    tag.get("property"),
+                    tag.get("content"),
+                    flush=True
+                )
+
         title = soup.find("meta", property="og:title")
         image = soup.find("meta", property="og:image")
         description = soup.find(
@@ -60,8 +77,10 @@ def get_tiktok_profile(username):
         }
 
     except Exception as e:
-        print("TikTok error:", repr(e))
+        print("TikTok error:", repr(e), flush=True)
         return None
+
+
 @bot.message_handler(commands=["start"])
 def start(message):
     bot.reply_to(
@@ -70,9 +89,11 @@ def start(message):
         "أرسل اليوزر مثل:\n@b4ug"
     )
 
+
 @bot.message_handler(func=lambda message: True)
 def search(message):
     print("MESSAGE RECEIVED:", message.text, flush=True)
+
     username = message.text.strip().lstrip("@")
 
     if not username or " " in username:
@@ -82,7 +103,8 @@ def search(message):
     status = bot.reply_to(
         message, "🔎 جاري البحث عن الحساب..."
     )
-    print("SEARCH HANDLER:", username)
+
+    print("SEARCH HANDLER:", username, flush=True)
     profile = get_tiktok_profile(username)
 
     if not profile:
@@ -113,9 +135,11 @@ def search(message):
     else:
         bot.send_message(message.chat.id, text)
 
+
 @app.route("/", methods=["GET"])
 def home():
     return "TikTok Telegram Bot is running!"
+
 
 @app.route("/webhook", methods=["POST"])
 def webhook():
@@ -131,6 +155,7 @@ def webhook():
     )
     bot.process_new_updates([update])
     return "OK", 200
+
 
 bot.remove_webhook()
 bot.set_webhook(
