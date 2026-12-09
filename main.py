@@ -1,4 +1,3 @@
-
 import os
 import hashlib
 import requests
@@ -78,7 +77,7 @@ def search(message):
     status = bot.reply_to(
         message, "🔎 جاري البحث عن الحساب..."
     )
-
+    print("SEARCH HANDLER:", username)
     profile = get_tiktok_profile(username)
 
     if not profile:
@@ -138,4 +137,3 @@ if __name__ == "__main__":
     app.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 10000))
-    )
