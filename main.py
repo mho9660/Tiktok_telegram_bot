@@ -1,10 +1,10 @@
 
 import os
-import re
+import hashlib
 import requests
 import telebot
+
 from flask import Flask, request
-import hashlib
 
 TOKEN = os.getenv("BOT_TOKEN")
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL")
@@ -18,126 +18,177 @@ app = Flask(__name__)
 
 SECRET = hashlib.sha256(TOKEN.encode()).hexdigest()[:32]
 
+API_HOST = "scraptik.p.rapidapi.com"
+API_URL = f"https://{API_HOST}/get-user"
+
 
 def get_tiktok_profile(username):
-    url = "https://tiktok-api23.p.rapidapi.com/api/user/info"
-
     headers = {
         "x-rapidapi-key": RAPIDAPI_KEY,
-        "x-rapidapi-host": "tiktok-api23.p.rapidapi.com"
+        "x-rapidapi-host": API_HOST
     }
 
-    try:
-        response = requests.get(
-            url,
-            headers=headers,
-            params={"uniqueId": username},
-            timeout=30
-        )
+    params = {
+        "username": username,
+        "compact": "0"
+    }
 
-        print("RapidAPI HTTP:", response.status_code, flush=True)
+    response = requests.get(
+        API_URL,
+        headers=headers,
+        params=params,
+        timeout=30
+    )
 
-        if response.status_code != 200:
-            print("RapidAPI ERROR:", response.text[:1000], flush=True)
-            return None
+    response.raise_for_status()
+    data = response.json()
 
-        data = response.json()
-
-        if data.get("statusCode") != 0:
-            print("API STATUS:", data, flush=True)
-            return None
-
-        info = data.get("userInfo", {})
-        user = info.get("user", {})
-        stats = info.get("stats", {})
-
-        if not user:
-            return None
-
-        return {
-            "username": user.get("uniqueId", username),
-            "name": user.get("nickname", ""),
-            "bio": user.get("signature", ""),
-            "followers": int(stats.get("followerCount", 0)),
-            "following": int(stats.get("followingCount", 0)),
-            "likes": int(stats.get("heartCount", stats.get("heart", 0))),
-            "videos": int(stats.get("videoCount", 0)),
-            "image": user.get("avatarLarger", "")
-        }
-
-    except Exception as e:
-        print("PROFILE ERROR:", repr(e), flush=True)
+    if data.get("status_code") != 0:
         return None
+
+    user = data.get("user", {})
+
+    if not user:
+        return None
+
+    avatar = user.get("avatar_larger", {})
+    images = avatar.get("url_list", [])
+    image = images[0] if images else None
+
+    return {
+        "username": user.get("unique_id", username),
+        "name": user.get("nickname", "غير متوفر"),
+        "id": user.get("uid", "غير متوفر"),
+        "sec_uid": user.get("sec_uid", "غير متوفر"),
+        "bio": user.get("signature", "لا توجد نبذة"),
+        "followers": user.get("follower_count", 0),
+        "following": user.get("following_count", 0),
+        "likes": user.get("total_favorited", 0),
+        "videos": user.get(
+            "visible_videos_count",
+            user.get("aweme_count", 0)
+        ),
+        "verified": user.get("verification_type", 0) != 0,
+        "image": image
+    }
+
+
+def format_profile(profile):
+    verified = "موثّق ✅" if profile["verified"] else "غير موثّق"
+
+    return (
+        "📱 معلومات حساب TikTok\n"
+        "━━━━━━━━━━━━━━\n"
+        f"👤 الاسم: {profile['name']}\n"
+        f"🔹 اليوزر: @{profile['username']}\n"
+        f"🆔 ID: {profile['id']}\n"
+        f"🔐 Sec UID: {profile['sec_uid']}\n"
+        "━━━━━━━━━━━━━━\n"
+        "📊 إحصائيات الحساب\n"
+        f"👥 المتابعون: {profile['followers']:,}\n"
+        f"➡️ يتابع: {profile['following']:,}\n"
+        f"❤️ الإعجابات: {profile['likes']:,}\n"
+        f"🎬 الفيديوهات: {profile['videos']:,}\n"
+        "━━━━━━━━━━━━━━\n"
+        f"☑️ التوثيق: {verified}\n"
+        f"📝 النبذة: {profile['bio']}\n"
+        "━━━━━━━━━━━━━━\n"
+        "ℹ️ المنطقة وتاريخ الإنشاء وقائمة الأصدقاء "
+        "غير متاحة في نتيجة الخدمة الحالية."
+    )
 
 
 @bot.message_handler(commands=["start"])
 def start(message):
     bot.reply_to(
         message,
-        "مرحباً بك في بوت معلومات تيك توك.\n\n"
-        "أرسل اسم المستخدم مثل:\n@b4ug"
+        "مرحباً بك في بوت معلومات TikTok 👋\n\n"
+        "أرسل اسم المستخدم فقط، مثال:\n"
+        "@b4ug"
     )
 
 
 @bot.message_handler(func=lambda message: True)
-def search(message):
-    username = message.text.strip().lstrip("@")
+def handle_username(message):
+    username = message.text.strip().replace("@", "").strip()
 
-    if not re.fullmatch(r"[A-Za-z0-9._]+", username):
-        bot.reply_to(message, "أرسل اسم مستخدم صحيح.")
-        return
-
-    bot.send_message(message.chat.id, "🔎 جاري البحث عن الحساب...")
-
-    profile = get_tiktok_profile(username)
-
-    if not profile:
-        bot.send_message(
-            message.chat.id,
-            "تعذر جلب البيانات. حاول مرة أخرى لاحقاً."
+    if not username or " " in username:
+        bot.reply_to(
+            message,
+            "أرسل اسم مستخدم صحيح، مثال: @b4ug"
         )
         return
 
-    text = (
-        "📊 معلومات حساب تيك توك\n\n"
-        f"👤 الاسم: {profile['name']}\n"
-        f"🔗 اليوزر: @{profile['username']}\n"
-        f"📝 النبذة: {profile['bio'] or 'غير متوفرة'}\n\n"
-        f"👥 المتابعون: {profile['followers']:,}\n"
-        f"➡️ المتابَعون: {profile['following']:,}\n"
-        f"❤️ الإعجابات: {profile['likes']:,}\n"
-        f"🎬 الفيديوهات: {profile['videos']:,}"
+    status = bot.reply_to(
+        message,
+        "⏳ جاري البحث عن معلومات الحساب..."
     )
 
-    image = profile["image"]
-
     try:
-        if image:
-            bot.send_photo(message.chat.id, image, caption=text)
+        profile = get_tiktok_profile(username)
+
+        if not profile:
+            bot.edit_message_text(
+                "❌ لم يتم العثور على الحساب أو لم تتوفر بياناته.",
+                message.chat.id,
+                status.message_id
+            )
+            return
+
+        caption = format_profile(profile)
+
+        if profile["image"]:
+            bot.send_photo(
+                message.chat.id,
+                profile["image"],
+                caption=caption
+            )
         else:
-            bot.send_message(message.chat.id, text)
-    except Exception as e:
-        print("PHOTO ERROR:", repr(e), flush=True)
-        bot.send_message(message.chat.id, text)
+            bot.send_message(message.chat.id, caption)
+
+        bot.delete_message(
+            message.chat.id,
+            status.message_id
+        )
+
+    except requests.exceptions.RequestException:
+        bot.edit_message_text(
+            "⚠️ تعذر الاتصال بخدمة TikTok. حاول مرة أخرى.",
+            message.chat.id,
+            status.message_id
+        )
+
+    except Exception:
+        bot.edit_message_text(
+            "❌ حدث خطأ أثناء جلب المعلومات.",
+            message.chat.id,
+            status.message_id
+        )
 
 
 @app.route("/", methods=["GET"])
 def home():
-    return "Bot is running", 200
+    return "TikTok Telegram Bot is running!"
 
 
-@app.route(f"/{SECRET}", methods=["POST"])
+@app.route("/" + SECRET, methods=["POST"])
 def webhook():
-    update = telebot.types.Update.de_json(
-        request.get_data().decode("utf-8")
-    )
-    bot.process_new_updates([update])
-    return "OK", 200
+    if request.headers.get("content-type") == "application/json":
+        update = telebot.types.Update.de_json(
+            request.get_data().decode("utf-8")
+        )
+        bot.process_new_updates([update])
+        return "OK", 200
+
+    return "Invalid request", 403
 
 
 if __name__ == "__main__":
+    webhook_url = RENDER_URL.rstrip("/") + "/" + SECRET
+
     bot.remove_webhook()
-    bot.set_webhook(url=f"{RENDER_URL}/{SECRET}")
+    bot.set_webhook(url=webhook_url)
+
     app.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", 10000))
