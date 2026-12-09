@@ -35,7 +35,11 @@ def get_tiktok_profile(username):
         print("TikTok final URL:", response.url)
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(response.text, "html.parser")
+        print("PAGE TITLE:", soup.title.string if soup.title else "NOT FOUND", flush=True)
 
+for tag in soup.find_all("meta"):
+    if tag.get("property") in ["og:title", "og:image", "og:description"]:
+        print("META:", tag.get("property"), tag.get("content"), flush=True)
         title = soup.find("meta", property="og:title")
         image = soup.find("meta", property="og:image")
         description = soup.find(
