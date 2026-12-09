@@ -42,7 +42,7 @@ def get_tiktok_profile(username):
 
     response.raise_for_status()
     data = response.json()
-
+        print("FULL RAPIDAPI RESPONSE:", data)
     if data.get("status_code") != 0:
         return None
 
