@@ -68,6 +68,7 @@ def start(message):
 
 @bot.message_handler(func=lambda message: True)
 def search(message):
+    print("MESSAGE RECEIVED:", message.text, flush=True)
     username = message.text.strip().lstrip("@")
 
     if not username or " " in username:
