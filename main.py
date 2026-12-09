@@ -1,17 +1,16 @@
 
 import os
 import re
-import json
-import hashlib
 import requests
 import telebot
 from flask import Flask, request
-from bs4 import BeautifulSoup
+import hashlib
 
 TOKEN = os.getenv("BOT_TOKEN")
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL")
+RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY")
 
-if not TOKEN or not RENDER_URL:
+if not TOKEN or not RENDER_URL or not RAPIDAPI_KEY:
     raise RuntimeError("Missing environment variables")
 
 bot = telebot.TeleBot(TOKEN)
@@ -21,38 +20,36 @@ SECRET = hashlib.sha256(TOKEN.encode()).hexdigest()[:32]
 
 
 def get_tiktok_profile(username):
-    url = f"https://www.tiktok.com/@{username}"
+    url = "https://tiktok-api23.p.rapidapi.com/api/user/info"
 
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
+        "x-rapidapi-key": RAPIDAPI_KEY,
+        "x-rapidapi-host": "tiktok-api23.p.rapidapi.com"
     }
 
     try:
-        response = requests.get(url, headers=headers, timeout=25)
-        print("TikTok HTTP:", response.status_code, flush=True)
-
-        if response.status_code != 200:
-            return None
-
-        soup = BeautifulSoup(response.text, "html.parser")
-
-        script = soup.find("script", id="__UNIVERSAL_DATA_FOR_REHYDRATION__")
-
-        if not script or not script.string:
-            print("TikTok profile data not found in page", flush=True)
-            return None
-
-        data = json.loads(script.string)
-
-        user_detail = (
-            data.get("__DEFAULT_SCOPE__", {})
-            .get("webapp.user-detail", {})
-            .get("userInfo", {})
+        response = requests.get(
+            url,
+            headers=headers,
+            params={"uniqueId": username},
+            timeout=30
         )
 
-        user = user_detail.get("user", {})
-        stats = user_detail.get("stats", {})
+        print("RapidAPI HTTP:", response.status_code, flush=True)
+
+        if response.status_code != 200:
+            print("RapidAPI ERROR:", response.text[:1000], flush=True)
+            return None
+
+        data = response.json()
+
+        if data.get("statusCode") != 0:
+            print("API STATUS:", data, flush=True)
+            return None
+
+        info = data.get("userInfo", {})
+        user = info.get("user", {})
+        stats = info.get("stats", {})
 
         if not user:
             return None
@@ -61,15 +58,15 @@ def get_tiktok_profile(username):
             "username": user.get("uniqueId", username),
             "name": user.get("nickname", ""),
             "bio": user.get("signature", ""),
-            "followers": stats.get("followerCount", 0),
-            "following": stats.get("followingCount", 0),
-            "likes": stats.get("heartCount", 0),
-            "videos": stats.get("videoCount", 0),
-            "image": user.get("avatarLarger", ""),
+            "followers": int(stats.get("followerCount", 0)),
+            "following": int(stats.get("followingCount", 0)),
+            "likes": int(stats.get("heartCount", stats.get("heart", 0))),
+            "videos": int(stats.get("videoCount", 0)),
+            "image": user.get("avatarLarger", "")
         }
 
     except Exception as e:
-        print("TikTok ERROR:", repr(e), flush=True)
+        print("PROFILE ERROR:", repr(e), flush=True)
         return None
 
 
@@ -77,43 +74,50 @@ def get_tiktok_profile(username):
 def start(message):
     bot.reply_to(
         message,
-        "مرحباً بك في بوت معلومات تيك توك.\n\nأرسل اسم المستخدم مثل:\n@b4ug"
+        "مرحباً بك في بوت معلومات تيك توك.\n\n"
+        "أرسل اسم المستخدم مثل:\n@b4ug"
     )
 
 
 @bot.message_handler(func=lambda message: True)
 def search(message):
-    username = message.text.strip().replace("@", "")
+    username = message.text.strip().lstrip("@")
 
     if not re.fullmatch(r"[A-Za-z0-9._]+", username):
         bot.reply_to(message, "أرسل اسم مستخدم صحيح.")
         return
 
-    bot.send_message(message.chat.id, "جاري البحث عن الحساب...")
+    bot.send_message(message.chat.id, "🔎 جاري البحث عن الحساب...")
 
     profile = get_tiktok_profile(username)
 
     if not profile:
         bot.send_message(
             message.chat.id,
-            "تعذر جلب البيانات حالياً. قد لا تكون بيانات الحساب متاحة من تيك توك."
+            "تعذر جلب البيانات. حاول مرة أخرى لاحقاً."
         )
         return
 
     text = (
-        f"معلومات حساب تيك توك\n\n"
-        f"اليوزر: @{profile['username']}\n"
-        f"الاسم: {profile['name']}\n"
-        f"النبذة: {profile['bio'] or 'غير متوفرة'}\n\n"
-        f"المتابعون: {profile['followers']:,}\n"
-        f"المتابَعون: {profile['following']:,}\n"
-        f"الإعجابات: {profile['likes']:,}\n"
-        f"الفيديوهات: {profile['videos']:,}"
+        "📊 معلومات حساب تيك توك\n\n"
+        f"👤 الاسم: {profile['name']}\n"
+        f"🔗 اليوزر: @{profile['username']}\n"
+        f"📝 النبذة: {profile['bio'] or 'غير متوفرة'}\n\n"
+        f"👥 المتابعون: {profile['followers']:,}\n"
+        f"➡️ المتابَعون: {profile['following']:,}\n"
+        f"❤️ الإعجابات: {profile['likes']:,}\n"
+        f"🎬 الفيديوهات: {profile['videos']:,}"
     )
 
-    if profile["image"]:
-        bot.send_photo(message.chat.id, profile["image"], caption=text)
-    else:
+    image = profile["image"]
+
+    try:
+        if image:
+            bot.send_photo(message.chat.id, image, caption=text)
+        else:
+            bot.send_message(message.chat.id, text)
+    except Exception as e:
+        print("PHOTO ERROR:", repr(e), flush=True)
         bot.send_message(message.chat.id, text)
 
 
@@ -134,4 +138,7 @@ def webhook():
 if __name__ == "__main__":
     bot.remove_webhook()
     bot.set_webhook(url=f"{RENDER_URL}/{SECRET}")
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 10000))
+    )
