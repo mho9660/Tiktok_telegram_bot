@@ -1,19 +1,111 @@
 
 import os
 import hashlib
-from flask import Flask, request
+import requests
 import telebot
+from flask import Flask, request
 
 TOKEN = os.getenv("BOT_TOKEN")
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL")
 
 if not TOKEN or not RENDER_URL:
-    raise RuntimeError("Missing BOT_TOKEN or RENDER_EXTERNAL_URL")
+    raise RuntimeError("Missing environment variables")
 
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 
 SECRET = hashlib.sha256(TOKEN.encode()).hexdigest()[:32]
+
+def get_tiktok_profile(username):
+    url = f"https://www.tiktok.com/@{username}"
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 "
+            "like Mac OS X) AppleWebKit/605.1.15 "
+            "Version/17.0 Mobile/15E148 Safari/604.1"
+        )
+    }
+
+    try:
+        response = requests.get(
+            url, headers=headers, timeout=20
+        )
+        response.raise_for_status()
+
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(response.text, "html.parser")
+
+        title = soup.find("meta", property="og:title")
+        image = soup.find("meta", property="og:image")
+        description = soup.find(
+            "meta", property="og:description"
+        )
+
+        if not title:
+            return None
+
+        return {
+            "title": title.get("content", "غير متاح"),
+            "image": image.get("content") if image else None,
+            "description": (
+                description.get("content", "غير متاح")
+                if description else "غير متاح"
+            ),
+            "url": url
+        }
+
+    except Exception:
+        return None
+
+@bot.message_handler(commands=["start"])
+def start(message):
+    bot.reply_to(
+        message,
+        "مرحباً بك في بوت معلومات TikTok 👋\n\n"
+        "أرسل اليوزر مثل:\n@b4ug"
+    )
+
+@bot.message_handler(func=lambda message: True)
+def search(message):
+    username = message.text.strip().lstrip("@")
+
+    if not username or " " in username:
+        bot.reply_to(message, "أرسل يوزر صحيح مثل @b4ug")
+        return
+
+    status = bot.reply_to(
+        message, "🔎 جاري البحث عن الحساب..."
+    )
+
+    profile = get_tiktok_profile(username)
+
+    if not profile:
+        bot.edit_message_text(
+            "تعذر جلب بيانات الحساب. قد يكون الحساب "
+            "خاصاً أو أن TikTok منع الوصول للصفحة.",
+            message.chat.id,
+            status.message_id
+        )
+        return
+
+    text = (
+        f"📱 معلومات حساب TikTok\n\n"
+        f"👤 الاسم: {profile['title']}\n"
+        f"🔗 اليوزر: @{username}\n"
+        f"📝 الوصف: {profile['description']}\n\n"
+        f"🌐 رابط الحساب:\n{profile['url']}\n\n"
+        f"ℹ️ الإحصائيات غير متاحة من مصدر الصفحة."
+    )
+
+    if profile["image"]:
+        bot.send_photo(
+            message.chat.id,
+            profile["image"],
+            caption=text,
+            reply_to_message_id=message.message_id
+        )
+    else:
+        bot.send_message(message.chat.id, text)
 
 @app.route("/", methods=["GET"])
 def home():
@@ -34,24 +126,6 @@ def webhook():
     bot.process_new_updates([update])
     return "OK", 200
 
-@bot.message_handler(commands=["start"])
-def start(message):
-    bot.reply_to(
-        message,
-        "مرحباً بك في بوت معلومات TikTok 👋\n\n"
-        "أرسل اسم المستخدم لمعرفة المعلومات العامة المتاحة."
-    )
-
-@bot.message_handler(func=lambda message: True)
-def get_info(message):
-    username = message.text.strip().lstrip("@")
-
-    bot.reply_to(
-        message,
-        f"تم استلام اسم المستخدم: @{username}\n"
-        "سيتم تطوير خدمة عرض المعلومات العامة للحساب."
-    )
-
 bot.remove_webhook()
 bot.set_webhook(
     url=RENDER_URL.rstrip("/") + "/webhook",
@@ -59,5 +133,7 @@ bot.set_webhook(
 )
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 10000))
+    )
