@@ -54,9 +54,9 @@ def get_tiktok_profile(username):
             "url": url
         }
 
-    except Exception:
-        return None
-
+    except Exception as e:
+    print("TikTok error:", repr(e))
+    return None
 @bot.message_handler(commands=["start"])
 def start(message):
     bot.reply_to(
