@@ -51,51 +51,118 @@ def get_tiktok_profile(username):
     if not user:
         return None
 
-    avatar = user.get("avatar_larger", {})
-    images = avatar.get("url_list", [])
+    avatar = user.get("avatar_larger") or {}
+    images = avatar.get("url_list") or []
     image = images[0] if images else None
 
     return {
-        "username": user.get("unique_id", username),
-        "name": user.get("nickname", "غير متوفر"),
-        "id": user.get("uid", "غير متوفر"),
-        "sec_uid": user.get("sec_uid", "غير متوفر"),
-        "bio": user.get("signature", "لا توجد نبذة"),
-        "followers": user.get("follower_count", 0),
-        "following": user.get("following_count", 0),
-        "likes": user.get("total_favorited", 0),
-        "videos": user.get(
-            "visible_videos_count",
-            user.get("aweme_count", 0)
-        ),
-        "verified": user.get("verification_type", 0) != 0,
+        "user": user,
         "image": image
     }
 
 
-def format_profile(profile):
-    verified = "موثّق ✅" if profile["verified"] else "غير موثّق"
+def format_number(value):
+    if value is None or value == "":
+        return None
 
-    return (
-        "📱 معلومات حساب TikTok\n"
-        "━━━━━━━━━━━━━━\n"
-        f"👤 الاسم: {profile['name']}\n"
-        f"🔹 اليوزر: @{profile['username']}\n"
-        f"🆔 ID: {profile['id']}\n"
-        f"🔐 Sec UID: {profile['sec_uid']}\n"
-        "━━━━━━━━━━━━━━\n"
-        "📊 إحصائيات الحساب\n"
-        f"👥 المتابعون: {profile['followers']:,}\n"
-        f"➡️ يتابع: {profile['following']:,}\n"
-        f"❤️ الإعجابات: {profile['likes']:,}\n"
-        f"🎬 الفيديوهات: {profile['videos']:,}\n"
-        "━━━━━━━━━━━━━━\n"
-        f"☑️ التوثيق: {verified}\n"
-        f"📝 النبذة: {profile['bio']}\n"
-        "━━━━━━━━━━━━━━\n"
-        "ℹ️ المنطقة وتاريخ الإنشاء وقائمة الأصدقاء "
-        "غير متاحة في نتيجة الخدمة الحالية."
+    try:
+        return f"{int(value):,}"
+    except (ValueError, TypeError):
+        return str(value)
+
+
+def format_profile(profile):
+    user = profile["user"]
+
+    lines = [
+        "📊 معلومات حساب تيك توك",
+        "━━━━━━━━━━━━━━",
+        f"👤 الاسم: {user.get('nickname') or 'غير متوفر'}",
+        f"🔗 اليوزر: @{user.get('unique_id') or 'غير متوفر'}",
+        f"🆔 ID: {user.get('uid') or 'غير متوفر'}",
+        f"🔐 Sec UID: {user.get('sec_uid') or 'غير متوفر'}",
+        "━━━━━━━━━━━━━━",
+        "📈 إحصائيات الحساب"
+    ]
+
+    stats = [
+        ("👥 المتابعون", "follower_count"),
+        ("➡️ المتابَعون", "following_count"),
+        ("❤️ إجمالي الإعجابات", "total_favorited"),
+        ("🎬 إجمالي الفيديوهات", "aweme_count"),
+        ("🎥 الفيديوهات الظاهرة", "visible_videos_count"),
+        ("⭐ الحسابات المفضلة", "favoriting_count"),
+        ("🔁 المشاركات", "forward_count"),
+        ("👫 الأصدقاء", "friend_count")
+    ]
+
+    for label, key in stats:
+        value = format_number(user.get(key))
+        if value is not None:
+            lines.append(f"{label}: {value}")
+
+    lines.extend([
+        "━━━━━━━━━━━━━━",
+        "📝 معلومات الملف الشخصي",
+        f"📄 النبذة: {user.get('signature') or 'لا توجد نبذة'}"
+    ])
+
+    details = [
+        ("🏷️ تصنيف الحساب", "category"),
+        ("🔖 نوع الحساب", "account_type"),
+        ("☑️ نوع التوثيق", "verification_type"),
+        ("🏢 توثيق المنشأة", "enterprise_verify_reason"),
+        ("🎖️ التوثيق المخصص", "custom_verify"),
+        ("🆔 الرقم المختصر", "short_id"),
+        ("📺 رقم البث", "room_id")
+    ]
+
+    for label, key in details:
+        value = user.get(key)
+        if value is not None and value != "":
+            lines.append(f"{label}: {value}")
+
+    private = user.get("private_account")
+    if private is None:
+        private = user.get("is_private")
+
+    if private is not None:
+        privacy = "خاص 🔒" if private else "عام 🌐"
+        lines.append(f"🔒 خصوصية الحساب: {privacy}")
+
+    visibility = (user.get("privacy_setting") or {}).get(
+        "following_visibility"
     )
+
+    if visibility is not None:
+        lines.append(
+            f"👁️ إعداد ظهور قائمة المتابعة: {visibility}"
+        )
+
+    lines.extend([
+        "━━━━━━━━━━━━━━",
+        "ℹ️ معلومات إضافية"
+    ])
+
+    extra_fields = [
+        ("📸 معرف إنستغرام", "ins_id"),
+        ("🐦 معرف تويتر", "twitter_id"),
+        ("▶️ معرف قناة يوتيوب", "youtube_channel_id"),
+        ("▶️ اسم قناة يوتيوب", "youtube_channel_title")
+    ]
+
+    for label, key in extra_fields:
+        value = user.get(key)
+        if value:
+            lines.append(f"{label}: {value}")
+
+    lines.extend([
+        "━━━━━━━━━━━━━━",
+        "ℹ️ بعض البيانات مثل المنطقة وتاريخ إنشاء الحساب "
+        "وقائمة الأصدقاء قد لا توفرها الخدمة."
+    ])
+
+    return "\n".join(lines)
 
 
 @bot.message_handler(commands=["start"])
@@ -110,9 +177,12 @@ def start(message):
 
 @bot.message_handler(func=lambda message: True)
 def handle_username(message):
-    username = message.text.strip().replace("@", "").strip()
+    username = message.text.strip()
 
-    if not username or " " in username:
+    if username.startswith("@"):
+        username = username[1:]
+
+    if not username or " " in username or "/" in username:
         bot.reply_to(
             message,
             "أرسل اسم مستخدم صحيح، مثال: @b4ug"
@@ -121,7 +191,7 @@ def handle_username(message):
 
     status = bot.reply_to(
         message,
-        "⏳ جاري البحث عن معلومات الحساب..."
+        "⏳ جاري جلب جميع المعلومات المتاحة..."
     )
 
     try:
@@ -141,24 +211,29 @@ def handle_username(message):
             bot.send_photo(
                 message.chat.id,
                 profile["image"],
-                caption=caption
+                caption="🖼️ صورة الحساب: @" + username
             )
-        else:
-            bot.send_message(message.chat.id, caption)
+
+        bot.send_message(
+            message.chat.id,
+            caption
+        )
 
         bot.delete_message(
             message.chat.id,
             status.message_id
         )
 
-    except requests.exceptions.RequestException:
+    except requests.exceptions.RequestException as error:
+        print("API connection error:", str(error))
         bot.edit_message_text(
             "⚠️ تعذر الاتصال بخدمة TikTok. حاول مرة أخرى.",
             message.chat.id,
             status.message_id
         )
 
-    except Exception:
+    except Exception as error:
+        print("Bot error:", str(error))
         bot.edit_message_text(
             "❌ حدث خطأ أثناء جلب المعلومات.",
             message.chat.id,
@@ -173,7 +248,7 @@ def home():
 
 @app.route("/" + SECRET, methods=["POST"])
 def webhook():
-    if request.headers.get("content-type") == "application/json":
+    if request.is_json:
         update = telebot.types.Update.de_json(
             request.get_data().decode("utf-8")
         )
