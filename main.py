@@ -28,9 +28,7 @@ SECRET = hashlib.sha256(TOKEN.encode()).hexdigest()[:32]
 API_HOST = "scraptik.p.rapidapi.com"
 API_URL = f"https://{API_HOST}/get-user"
 
-TIKLIVE_API_URL = (
-    "https://api.tikliveapi.com/userinfo-by-username/"
-)
+TIKLIVE_API_URL = "https://api.tikliveapi.com/userinfo-by-username/"
 
 
 # ==============================
@@ -81,10 +79,7 @@ def format_account_type(value):
     if value.isdigit():
         return "غير محدد"
 
-    return translations.get(
-        value.lower(),
-        value
-    )
+    return translations.get(value.lower(), value)
 
 
 def format_verification(user):
@@ -99,6 +94,17 @@ def format_verification(user):
 
     if verified is False or str(verified).lower() in ("false", "0"):
         return "غير موثق"
+
+    return "غير محدد"
+
+
+def format_privacy(value):
+
+    if value is True or str(value).lower() in ("true", "1"):
+        return "خاص 🔒"
+
+    if value is False or str(value).lower() in ("false", "0"):
+        return "عام 🌐"
 
     return "غير محدد"
 
@@ -152,7 +158,6 @@ COUNTRY_NAMES = {
 
 def get_account_country(user):
 
-    # نعتمد على حقول البلد والمنطقة المعروفة فقط
     country = (
         user.get("region")
         or user.get("country")
@@ -168,12 +173,7 @@ def get_account_country(user):
     if not country:
         return "غير محدد", "غير متوفر"
 
-    country_upper = country.upper()
-
-    country_name = COUNTRY_NAMES.get(
-        country_upper,
-        country
-    )
+    country_name = COUNTRY_NAMES.get(country.upper(), country)
 
     return country_name, "موجود في بيانات المصدر"
 
@@ -215,10 +215,7 @@ def get_account_language(user):
 
     short_language = language.split("-")[0]
 
-    return languages.get(
-        short_language,
-        language
-    )
+    return languages.get(short_language, language)
 
 
 # ==============================
@@ -234,7 +231,7 @@ def get_account_category(user):
 
     category = str(category).strip()
 
-    if category.isdigit() or category == "0":
+    if category.isdigit():
         return "غير محدد"
 
     return category
@@ -284,10 +281,10 @@ def find_creation_timestamp(data):
 
 
 # ==============================
-# جلب تاريخ الإنشاء من TikLiveAPI
+# جلب معلومات TikLiveAPI
 # ==============================
 
-def get_tiklive_creation_timestamp(username):
+def get_tiklive_profile(username):
 
     if not TIKLIVE_API_KEY:
 
@@ -306,7 +303,7 @@ def get_tiklive_creation_timestamp(username):
     try:
 
         print(
-            "STARTING TIKLIVE CREATION DATE REQUEST",
+            "STARTING TIKLIVE PROFILE REQUEST",
             flush=True
         )
 
@@ -341,25 +338,45 @@ def get_tiklive_creation_timestamp(username):
             return None
 
         user = data.get("user") or {}
+        stats = data.get("stats") or {}
+
+        if not isinstance(user, dict):
+            user = {}
+
+        if not isinstance(stats, dict):
+            stats = {}
 
         timestamp = user.get("createTime")
 
-        if timestamp is None:
-
-            print(
-                "TIKLIVE CREATION TIME NOT FOUND",
-                flush=True
-            )
-
-            return None
-
         print(
-            "TIKLIVE CREATION TIMESTAMP FOUND:",
-            timestamp,
+            "TIKLIVE USER KEYS:",
+            list(user.keys()),
             flush=True
         )
 
-        return timestamp
+        print(
+            "TIKLIVE STATS KEYS:",
+            list(stats.keys()),
+            flush=True
+        )
+
+        print(
+            "TIKLIVE DATA RECEIVED:",
+            {
+                "createTime": timestamp,
+                "verified": user.get("verified"),
+                "privateAccount": user.get("privateAccount"),
+                "UserStoryStatus": user.get("UserStoryStatus"),
+                "stats_available": bool(stats)
+            },
+            flush=True
+        )
+
+        return {
+            "user": user,
+            "stats": stats,
+            "creation_timestamp": timestamp
+        }
 
     except Exception as error:
 
@@ -431,7 +448,6 @@ def get_tiktok_profile(username):
         flush=True
     )
 
-    # عرض أسماء الحقول المتعلقة بالهوية والموقع في السجلات
     print(
         "LOCATION AND IDENTITY FIELDS:",
         {
@@ -451,12 +467,15 @@ def get_tiktok_profile(username):
         flush=True
     )
 
-    # المصدر الأساسي لتاريخ الإنشاء
-    creation_timestamp = get_tiklive_creation_timestamp(
-        username
-    )
+    # جلب جميع بيانات TikLiveAPI بطلب واحد
+    tiklive_data = get_tiklive_profile(username)
 
-    # المصدر الاحتياطي
+    creation_timestamp = None
+
+    if tiklive_data:
+        creation_timestamp = tiklive_data.get("creation_timestamp")
+
+    # المصدر الاحتياطي لتاريخ الإنشاء
     if creation_timestamp is None:
 
         print(
@@ -481,7 +500,8 @@ def get_tiktok_profile(username):
     return {
         "user": user,
         "image": image,
-        "creation_timestamp": creation_timestamp
+        "creation_timestamp": creation_timestamp,
+        "tiklive": tiklive_data
     }
 
 
@@ -492,7 +512,6 @@ def get_tiktok_profile(username):
 def format_creation_date(timestamp):
 
     if timestamp is None or timestamp == "":
-
         return [
             "⚠️ تاريخ الإنشاء: غير متوفر من مصدر البيانات."
         ]
@@ -562,6 +581,79 @@ def format_creation_date(timestamp):
 
 
 # ==============================
+# إحصائيات TikLiveAPI
+# ==============================
+
+def format_tiklive_stats(profile):
+
+    tiklive = profile.get("tiklive")
+
+    if not tiklive:
+        return [
+            "⚠️ إحصائيات TikLiveAPI: غير متوفرة حالياً."
+        ]
+
+    stats = tiklive.get("stats") or {}
+    user = tiklive.get("user") or {}
+
+    lines = [
+        "━━━━━━━━━━━━━━━━━━",
+        "📊 إحصائيات إضافية من TikLiveAPI"
+    ]
+
+    stat_fields = [
+        ("👥 المتابعون", "followerCount"),
+        ("➡️ المتابَعون", "followingCount"),
+        ("❤️ إجمالي الإعجابات", "heartCount"),
+        ("🎬 عدد الفيديوهات", "videoCount")
+    ]
+
+    found_stats = False
+
+    for label, key in stat_fields:
+
+        value = format_number(stats.get(key))
+
+        if value is not None:
+
+            lines.append(f"{label}: {value}")
+
+            found_stats = True
+
+    if not found_stats:
+        lines.append("⚠️ الإحصائيات غير متوفرة من المصدر.")
+
+    # حالة التوثيق من TikLiveAPI
+    verified = user.get("verified")
+
+    if verified is not None:
+
+        lines.append(
+            f"☑️ التوثيق حسب TikLiveAPI: {format_verification({'verified': verified})}"
+        )
+
+    # حالة الخصوصية من TikLiveAPI
+    private = user.get("privateAccount")
+
+    if private is not None:
+
+        lines.append(
+            f"🔒 الخصوصية حسب TikLiveAPI: {format_privacy(private)}"
+        )
+
+    # حالة القصص
+    story_status = user.get("UserStoryStatus")
+
+    if story_status is not None:
+
+        lines.append(
+            f"📖 رمز حالة القصص: {story_status}"
+        )
+
+    return lines
+
+
+# ==============================
 # تنسيق معلومات الحساب
 # ==============================
 
@@ -588,7 +680,7 @@ def format_profile(profile):
         "📈 إحصائيات الحساب"
     ]
 
-    # الإحصائيات
+    # إحصائيات RapidAPI الحالية
     stats = [
         ("👥 المتابعون", "follower_count"),
         ("➡️ المتابَعون", "following_count"),
@@ -614,10 +706,7 @@ def format_profile(profile):
         f"📄 النبذة: {user.get('signature') or 'لا توجد نبذة'}"
     ])
 
-    # ==============================
     # الهوية والموقع
-    # ==============================
-
     lines.extend([
         "━━━━━━━━━━━━━━━━━━",
         "🌍 هوية الحساب ومعلومات الموقع"
@@ -653,8 +742,14 @@ def format_profile(profile):
         f"🎯 تصنيف النشاط: {category}"
     )
 
-    # التوثيق
+    # التوثيق: RapidAPI أولاً، ثم TikLiveAPI عند عدم توفره
     verification = format_verification(user)
+
+    if verification == "غير محدد" and profile.get("tiklive"):
+
+        verification = format_verification(
+            profile["tiklive"].get("user") or {}
+        )
 
     lines.append(
         f"✅ حالة التوثيق: {verification}"
@@ -677,9 +772,7 @@ def format_profile(profile):
         if is_empty_or_zero(value):
             continue
 
-        extra_details.append(
-            f"{label}: {value}"
-        )
+        extra_details.append(f"{label}: {value}")
 
     if extra_details:
 
@@ -690,25 +783,22 @@ def format_profile(profile):
 
         lines.extend(extra_details)
 
-    # الخصوصية
+    # الخصوصية: RapidAPI أولاً، ثم TikLiveAPI عند عدم توفرها
     private = user.get("private_account")
 
     if private is None:
         private = user.get("is_private")
 
+    if private is None and profile.get("tiklive"):
+
+        private = (
+            profile["tiklive"].get("user") or {}
+        ).get("privateAccount")
+
     if private is not None:
 
-        if private is True or str(private).lower() in ("true", "1"):
-            privacy = "خاص 🔒"
-
-        elif private is False or str(private).lower() in ("false", "0"):
-            privacy = "عام 🌐"
-
-        else:
-            privacy = "غير محدد"
-
         lines.append(
-            f"🔒 خصوصية الحساب: {privacy}"
+            f"🔒 خصوصية الحساب: {format_privacy(private)}"
         )
 
     # ظهور قائمة المتابعة
@@ -721,6 +811,11 @@ def format_profile(profile):
         lines.append(
             f"👁️ ظهور قائمة المتابعة: {visibility}"
         )
+
+    # إحصائيات TikLiveAPI الإضافية
+    lines.extend(
+        format_tiklive_stats(profile)
+    )
 
     # تاريخ إنشاء الحساب
     lines.extend([
