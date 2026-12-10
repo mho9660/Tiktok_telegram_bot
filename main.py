@@ -78,7 +78,6 @@ def format_account_type(value):
 
     value = str(value).strip()
 
-    # لا نفسر الأرقام دون تعريف موثوق
     if value.isdigit():
         return "غير محدد"
 
@@ -102,6 +101,143 @@ def format_verification(user):
         return "غير موثق"
 
     return "غير محدد"
+
+
+# ==============================
+# تحديد بلد الحساب
+# ==============================
+
+COUNTRY_NAMES = {
+    "SA": "🇸🇦 السعودية",
+    "AE": "🇦🇪 الإمارات",
+    "KW": "🇰🇼 الكويت",
+    "QA": "🇶🇦 قطر",
+    "BH": "🇧🇭 البحرين",
+    "OM": "🇴🇲 عُمان",
+    "YE": "🇾🇪 اليمن",
+    "IQ": "🇮🇶 العراق",
+    "JO": "🇯🇴 الأردن",
+    "LB": "🇱🇧 لبنان",
+    "SY": "🇸🇾 سوريا",
+    "EG": "🇪🇬 مصر",
+    "MA": "🇲🇦 المغرب",
+    "DZ": "🇩🇿 الجزائر",
+    "TN": "🇹🇳 تونس",
+    "LY": "🇱🇾 ليبيا",
+    "SD": "🇸🇩 السودان",
+    "PS": "🇵🇸 فلسطين",
+    "TR": "🇹🇷 تركيا",
+    "US": "🇺🇸 الولايات المتحدة",
+    "GB": "🇬🇧 المملكة المتحدة",
+    "FR": "🇫🇷 فرنسا",
+    "DE": "🇩🇪 ألمانيا",
+    "IT": "🇮🇹 إيطاليا",
+    "ES": "🇪🇸 إسبانيا",
+    "RU": "🇷🇺 روسيا",
+    "IN": "🇮🇳 الهند",
+    "PK": "🇵🇰 باكستان",
+    "BD": "🇧🇩 بنغلاديش",
+    "ID": "🇮🇩 إندونيسيا",
+    "MY": "🇲🇾 ماليزيا",
+    "PH": "🇵🇭 الفلبين",
+    "TH": "🇹🇭 تايلاند",
+    "JP": "🇯🇵 اليابان",
+    "KR": "🇰🇷 كوريا الجنوبية",
+    "CN": "🇨🇳 الصين",
+    "BR": "🇧🇷 البرازيل",
+    "CA": "🇨🇦 كندا",
+    "AU": "🇦🇺 أستراليا"
+}
+
+
+def get_account_country(user):
+
+    # نعتمد على حقول البلد والمنطقة المعروفة فقط
+    country = (
+        user.get("region")
+        or user.get("country")
+        or user.get("country_code")
+        or user.get("region_code")
+    )
+
+    if not country:
+        return "غير محدد", "غير متوفر"
+
+    country = str(country).strip()
+
+    if not country:
+        return "غير محدد", "غير متوفر"
+
+    country_upper = country.upper()
+
+    country_name = COUNTRY_NAMES.get(
+        country_upper,
+        country
+    )
+
+    return country_name, "موجود في بيانات المصدر"
+
+
+# ==============================
+# تحديد لغة الحساب
+# ==============================
+
+def get_account_language(user):
+
+    language = (
+        user.get("language")
+        or user.get("lang")
+        or user.get("preferred_language")
+    )
+
+    if not language:
+        return "غير محددة"
+
+    language = str(language).strip().lower()
+
+    languages = {
+        "ar": "العربية",
+        "en": "الإنجليزية",
+        "fr": "الفرنسية",
+        "tr": "التركية",
+        "ur": "الأردية",
+        "hi": "الهندية",
+        "id": "الإندونيسية",
+        "ms": "الملايوية",
+        "es": "الإسبانية",
+        "de": "الألمانية",
+        "ru": "الروسية",
+        "ja": "اليابانية",
+        "ko": "الكورية",
+        "th": "التايلاندية",
+        "zh": "الصينية"
+    }
+
+    short_language = language.split("-")[0]
+
+    return languages.get(
+        short_language,
+        language
+    )
+
+
+# ==============================
+# تحديد تصنيف نشاط الحساب
+# ==============================
+
+def get_account_category(user):
+
+    category = user.get("category")
+
+    if category is None or str(category).strip() == "":
+        return "غير محدد"
+
+    category = str(category).strip()
+
+    if category.isdigit() or category == "0":
+        return "غير محدد"
+
+    return category
 
 
 # ==============================
@@ -295,7 +431,27 @@ def get_tiktok_profile(username):
         flush=True
     )
 
-    # المصدر الأساسي
+    # عرض أسماء الحقول المتعلقة بالهوية والموقع في السجلات
+    print(
+        "LOCATION AND IDENTITY FIELDS:",
+        {
+            key: user.get(key)
+            for key in (
+                "region",
+                "country",
+                "country_code",
+                "region_code",
+                "language",
+                "lang",
+                "account_type",
+                "category"
+            )
+            if user.get(key) is not None
+        },
+        flush=True
+    )
+
+    # المصدر الأساسي لتاريخ الإنشاء
     creation_timestamp = get_tiklive_creation_timestamp(
         username
     )
@@ -458,13 +614,43 @@ def format_profile(profile):
         f"📄 النبذة: {user.get('signature') or 'لا توجد نبذة'}"
     ])
 
-    # نوع الحساب
+    # ==============================
+    # الهوية والموقع
+    # ==============================
+
+    lines.extend([
+        "━━━━━━━━━━━━━━━━━━",
+        "🌍 هوية الحساب ومعلومات الموقع"
+    ])
+
+    country, country_source = get_account_country(user)
+
+    lines.append(
+        f"🌐 بلد/منطقة الحساب: {country}"
+    )
+
+    lines.append(
+        f"🔎 مصدر تحديد البلد: {country_source}"
+    )
+
+    language = get_account_language(user)
+
+    lines.append(
+        f"🗣️ لغة الحساب: {language}"
+    )
+
     account_type = format_account_type(
         user.get("account_type")
     )
 
     lines.append(
         f"👤 نوع الحساب: {account_type}"
+    )
+
+    category = get_account_category(user)
+
+    lines.append(
+        f"🎯 تصنيف النشاط: {category}"
     )
 
     # التوثيق
@@ -476,7 +662,6 @@ def format_profile(profile):
 
     # معلومات إضافية
     details = [
-        ("🏷️ تصنيف الحساب", "category"),
         ("🏢 توثيق المنشأة", "enterprise_verify_reason"),
         ("🎖️ التوثيق المخصص", "custom_verify"),
         ("🆔 الرقم المختصر", "short_id"),
@@ -531,7 +716,6 @@ def format_profile(profile):
         user.get("privacy_setting") or {}
     ).get("following_visibility")
 
-    # عرض القيم النصية المفهومة فقط
     if visibility is not None and not str(visibility).isdigit():
 
         lines.append(
