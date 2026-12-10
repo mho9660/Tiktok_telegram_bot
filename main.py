@@ -1,7 +1,6 @@
 
 import os
 import hashlib
-import json
 import requests
 import telebot
 
@@ -12,6 +11,7 @@ from flask import Flask, request
 TOKEN = os.getenv("BOT_TOKEN")
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL")
 RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY")
+TIKLIVE_API_KEY = os.getenv("TIKLIVE_API_KEY")
 
 if not TOKEN or not RENDER_URL or not RAPIDAPI_KEY:
     raise RuntimeError("Missing environment variables")
@@ -24,8 +24,12 @@ SECRET = hashlib.sha256(TOKEN.encode()).hexdigest()[:32]
 API_HOST = "scraptik.p.rapidapi.com"
 API_URL = f"https://{API_HOST}/get-user"
 
+TIKLIVE_API_URL = (
+    "https://api.tikliveapi.com/userinfo-by-username/"
+)
 
-# البحث عن تاريخ الإنشاء داخل البيانات
+
+# البحث الاحتياطي عن تاريخ الإنشاء داخل البيانات القديمة
 def find_creation_timestamp(data):
     keys = [
         "createTime",
@@ -59,7 +63,87 @@ def find_creation_timestamp(data):
     return None
 
 
+# جلب تاريخ إنشاء الحساب من TikLiveAPI
+def get_tiklive_creation_timestamp(username):
+
+    if not TIKLIVE_API_KEY:
+        print("TIKLIVE API KEY NOT CONFIGURED", flush=True)
+        return None
+
+    headers = {
+        "X-Api-Key": TIKLIVE_API_KEY
+    }
+
+    params = {
+        "username": username
+    }
+
+    try:
+        print(
+            "STARTING TIKLIVE CREATION DATE REQUEST",
+            flush=True
+        )
+
+        response = requests.get(
+            TIKLIVE_API_URL,
+            headers=headers,
+            params=params,
+            timeout=25
+        )
+
+        print(
+            "TIKLIVE HTTP:",
+            response.status_code,
+            flush=True
+        )
+
+        response.raise_for_status()
+
+        data = response.json()
+
+        if not isinstance(data, dict):
+            print("TIKLIVE INVALID RESPONSE", flush=True)
+            return None
+
+        if data.get("message"):
+            print(
+                "TIKLIVE API MESSAGE:",
+                data.get("message"),
+                flush=True
+            )
+            return None
+
+        user = data.get("user") or {}
+
+        timestamp = user.get("createTime")
+
+        if timestamp is None:
+            print(
+                "TIKLIVE CREATION TIME NOT FOUND",
+                flush=True
+            )
+            return None
+
+        print(
+            "TIKLIVE CREATION TIMESTAMP FOUND:",
+            timestamp,
+            flush=True
+        )
+
+        return timestamp
+
+    except Exception as error:
+        print(
+            "TIKLIVE API ERROR:",
+            str(error),
+            flush=True
+        )
+        return None
+
+
+# جلب معلومات الحساب الأساسية من Scraptik
 def get_tiktok_profile(username):
+
     headers = {
         "x-rapidapi-key": RAPIDAPI_KEY,
         "x-rapidapi-host": API_HOST
@@ -79,7 +163,11 @@ def get_tiktok_profile(username):
         timeout=30
     )
 
-    print("RapidAPI HTTP:", response.status_code, flush=True)
+    print(
+        "RapidAPI HTTP:",
+        response.status_code,
+        flush=True
+    )
 
     response.raise_for_status()
 
@@ -91,8 +179,11 @@ def get_tiktok_profile(username):
         flush=True
     )
 
+    if not isinstance(data, dict):
+        return None
+
     if str(data.get("status_code")) != "0":
-        print("API unsuccessful:", data, flush=True)
+        print("API unsuccessful", flush=True)
         return None
 
     user = data.get("user") or {}
@@ -107,10 +198,22 @@ def get_tiktok_profile(username):
         flush=True
     )
 
-    creation_timestamp = find_creation_timestamp(data)
+    # المصدر الجديد أولاً
+    creation_timestamp = get_tiklive_creation_timestamp(
+        username
+    )
+
+    # المصدر القديم كخيار احتياطي
+    if creation_timestamp is None:
+        print(
+            "TRYING OLD SOURCE FOR CREATION DATE",
+            flush=True
+        )
+
+        creation_timestamp = find_creation_timestamp(data)
 
     print(
-        "CREATION TIMESTAMP FOUND:",
+        "FINAL CREATION TIMESTAMP:",
         creation_timestamp,
         flush=True
     )
@@ -127,16 +230,20 @@ def get_tiktok_profile(username):
 
 
 def format_number(value):
+
     if value is None or value == "":
         return None
 
     try:
         return f"{int(value):,}"
+
     except (ValueError, TypeError):
         return str(value)
 
 
+# تحويل تاريخ الإنشاء إلى توقيت السعودية
 def format_creation_date(timestamp):
+
     if timestamp is None or timestamp == "":
         return [
             "⚠️ تاريخ إنشاء الحساب: غير متوفر من مصدر البيانات."
@@ -164,9 +271,18 @@ def format_creation_date(timestamp):
         ]
 
         months = [
-            "يناير", "فبراير", "مارس", "أبريل",
-            "مايو", "يونيو", "يوليو", "أغسطس",
-            "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
+            "يناير",
+            "فبراير",
+            "مارس",
+            "أبريل",
+            "مايو",
+            "يونيو",
+            "يوليو",
+            "أغسطس",
+            "سبتمبر",
+            "أكتوبر",
+            "نوفمبر",
+            "ديسمبر"
         ]
 
         hour = dt.hour % 12
@@ -179,13 +295,17 @@ def format_creation_date(timestamp):
         return [
             f"📅 يوم الإنشاء: {days[dt.weekday()]}",
             f"🗓️ تاريخ الإنشاء: {dt.day:02d} {months[dt.month - 1]} {dt.year}",
-            f"🕒 ساعة الإنشاء: {hour:02d}:{dt.minute:02d} {period}",
-            f"⏱️ الدقيقة: {dt.minute:02d}",
+            f"🕒 ساعة الإنشاء: {hour:02d}:{dt.minute:02d}:{dt.second:02d} {period}",
             "🇸🇦 التوقيت: السعودية"
         ]
 
     except (ValueError, TypeError, OSError, OverflowError) as error:
-        print("DATE CONVERSION ERROR:", str(error), flush=True)
+
+        print(
+            "DATE CONVERSION ERROR:",
+            str(error),
+            flush=True
+        )
 
         return [
             "⚠️ تعذر قراءة تاريخ إنشاء الحساب."
@@ -193,6 +313,7 @@ def format_creation_date(timestamp):
 
 
 def format_profile(profile):
+
     user = profile["user"]
 
     lines = [
@@ -218,6 +339,7 @@ def format_profile(profile):
     ]
 
     for label, key in stats:
+
         value = format_number(user.get(key))
 
         if value is not None:
@@ -240,6 +362,7 @@ def format_profile(profile):
     ]
 
     for label, key in details:
+
         value = user.get(key)
 
         if value is not None and value != "":
@@ -251,14 +374,19 @@ def format_profile(profile):
         private = user.get("is_private")
 
     if private is not None:
+
         privacy = "خاص 🔒" if private else "عام 🌐"
-        lines.append(f"🔒 خصوصية الحساب: {privacy}")
+
+        lines.append(
+            f"🔒 خصوصية الحساب: {privacy}"
+        )
 
     visibility = (user.get("privacy_setting") or {}).get(
         "following_visibility"
     )
 
     if visibility is not None:
+
         lines.append(
             f"👁️ إعداد ظهور قائمة المتابعة: {visibility}"
         )
@@ -266,11 +394,12 @@ def format_profile(profile):
     verification = user.get("verification_type")
 
     if verification is not None:
+
         lines.append(
             f"✅ حالة التوثيق: {'موثق' if verification else 'غير موثق'}"
         )
 
-    # تاريخ إنشاء الحساب
+    # معلومات إنشاء الحساب
     lines.extend([
         "━━━━━━━━━━━━━━",
         "📅 معلومات إنشاء الحساب"
@@ -296,6 +425,7 @@ def format_profile(profile):
     ]
 
     for label, key in extra_fields:
+
         value = user.get(key)
 
         if value:
@@ -311,6 +441,7 @@ def format_profile(profile):
 
 @bot.message_handler(commands=["start"])
 def start(message):
+
     print("START COMMAND RECEIVED", flush=True)
 
     bot.reply_to(
@@ -323,13 +454,16 @@ def start(message):
 
 @bot.message_handler(func=lambda message: True)
 def handle_username(message):
+
     print("MESSAGE HANDLER STARTED", flush=True)
 
     if not message.text:
+
         bot.reply_to(
             message,
             "أرسل اسم مستخدم صحيح، مثال: @b4ug"
         )
+
         return
 
     username = message.text.strip()
@@ -337,7 +471,11 @@ def handle_username(message):
     if username.startswith("@"):
         username = username[1:]
 
-    print("REQUESTED USERNAME:", username, flush=True)
+    print(
+        "REQUESTED USERNAME:",
+        username,
+        flush=True
+    )
 
     if (
         not username
@@ -345,10 +483,12 @@ def handle_username(message):
         or "/" in username
         or username.startswith("@")
     ):
+
         bot.reply_to(
             message,
             "أرسل اسم مستخدم صحيح، مثال: @b4ug"
         )
+
         return
 
     status = bot.reply_to(
@@ -357,26 +497,33 @@ def handle_username(message):
     )
 
     try:
+
         profile = get_tiktok_profile(username)
 
         if not profile:
+
             bot.edit_message_text(
                 "❌ لم يتم العثور على الحساب أو لم تتوفر بياناته.",
                 message.chat.id,
                 status.message_id
             )
+
             return
 
         caption = format_profile(profile)
 
         if profile.get("image"):
+
             try:
+
                 bot.send_photo(
                     message.chat.id,
                     profile["image"],
                     caption=f"🖼️ صورة الحساب: @{username}"
                 )
+
             except Exception as image_error:
+
                 print(
                     "IMAGE ERROR:",
                     str(image_error),
@@ -384,6 +531,7 @@ def handle_username(message):
                 )
 
         for start_index in range(0, len(caption), 4000):
+
             bot.send_message(
                 message.chat.id,
                 caption[start_index:start_index + 4000]
@@ -394,10 +542,18 @@ def handle_username(message):
             status.message_id
         )
 
-        print("PROFILE SENT SUCCESSFULLY", flush=True)
+        print(
+            "PROFILE SENT SUCCESSFULLY",
+            flush=True
+        )
 
     except requests.exceptions.RequestException as error:
-        print("API CONNECTION ERROR:", str(error), flush=True)
+
+        print(
+            "API CONNECTION ERROR:",
+            str(error),
+            flush=True
+        )
 
         bot.edit_message_text(
             "⚠️ تعذر الاتصال بخدمة TikTok. حاول مرة أخرى.",
@@ -406,7 +562,12 @@ def handle_username(message):
         )
 
     except Exception as error:
-        print("BOT ERROR:", str(error), flush=True)
+
+        print(
+            "BOT ERROR:",
+            str(error),
+            flush=True
+        )
 
         bot.edit_message_text(
             "❌ حدث خطأ أثناء جلب المعلومات.",
@@ -417,13 +578,17 @@ def handle_username(message):
 
 @app.route("/", methods=["GET"])
 def home():
+
     return "TikTok Telegram Bot is running!"
 
 
 @app.route("/" + SECRET, methods=["POST"])
 def webhook():
+
     if request.is_json:
+
         try:
+
             update = telebot.types.Update.de_json(
                 request.get_data().decode("utf-8")
             )
@@ -439,19 +604,29 @@ def webhook():
             return "OK", 200
 
         except Exception as error:
-            print("WEBHOOK ERROR:", str(error), flush=True)
+
+            print(
+                "WEBHOOK ERROR:",
+                str(error),
+                flush=True
+            )
+
             return "Error", 500
 
     return "Invalid request", 403
 
 
 if __name__ == "__main__":
+
     webhook_url = RENDER_URL.rstrip("/") + "/" + SECRET
 
     bot.remove_webhook()
     bot.set_webhook(url=webhook_url)
 
-    print("TELEGRAM WEBHOOK SET SUCCESSFULLY", flush=True)
+    print(
+        "TELEGRAM WEBHOOK SET SUCCESSFULLY",
+        flush=True
+    )
 
     app.run(
         host="0.0.0.0",
