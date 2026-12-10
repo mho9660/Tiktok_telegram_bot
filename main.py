@@ -8,6 +8,10 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from flask import Flask, request
 
+# ==============================
+# إعدادات البوت
+# ==============================
+
 TOKEN = os.getenv("BOT_TOKEN")
 RENDER_URL = os.getenv("RENDER_EXTERNAL_URL")
 RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY")
@@ -29,7 +33,81 @@ TIKLIVE_API_URL = (
 )
 
 
-# البحث الاحتياطي عن تاريخ الإنشاء
+# ==============================
+# أدوات مساعدة
+# ==============================
+
+def format_number(value):
+
+    if value is None or value == "":
+        return None
+
+    try:
+        return f"{int(value):,}"
+
+    except (ValueError, TypeError):
+        return str(value)
+
+
+def is_empty_or_zero(value):
+
+    if value is None or value == "":
+        return True
+
+    if isinstance(value, (int, float)) and value == 0:
+        return True
+
+    if isinstance(value, str) and value.strip() == "0":
+        return True
+
+    return False
+
+
+def format_account_type(value):
+
+    if value is None or value == "":
+        return "غير محدد"
+
+    translations = {
+        "personal": "حساب شخصي",
+        "business": "حساب أعمال",
+        "creator": "حساب منشئ محتوى",
+        "public": "حساب عام",
+        "private": "حساب خاص"
+    }
+
+    value = str(value).strip()
+
+    # لا نفسر الأرقام دون تعريف موثوق
+    if value.isdigit():
+        return "غير محدد"
+
+    return translations.get(
+        value.lower(),
+        value
+    )
+
+
+def format_verification(user):
+
+    verified = user.get("verified")
+
+    if verified is None:
+        verified = user.get("is_verified")
+
+    if verified is True or str(verified).lower() in ("true", "1"):
+        return "موثق ☑️"
+
+    if verified is False or str(verified).lower() in ("false", "0"):
+        return "غير موثق"
+
+    return "غير محدد"
+
+
+# ==============================
+# البحث عن تاريخ الإنشاء
+# ==============================
+
 def find_creation_timestamp(data):
 
     keys = [
@@ -69,7 +147,10 @@ def find_creation_timestamp(data):
     return None
 
 
+# ==============================
 # جلب تاريخ الإنشاء من TikLiveAPI
+# ==============================
+
 def get_tiklive_creation_timestamp(username):
 
     if not TIKLIVE_API_KEY:
@@ -111,9 +192,6 @@ def get_tiklive_creation_timestamp(username):
         data = response.json()
 
         if not isinstance(data, dict):
-
-            print("TIKLIVE INVALID RESPONSE", flush=True)
-
             return None
 
         if data.get("message"):
@@ -158,7 +236,10 @@ def get_tiklive_creation_timestamp(username):
         return None
 
 
-# جلب معلومات الحساب الأساسية
+# ==============================
+# جلب معلومات حساب TikTok
+# ==============================
+
 def get_tiktok_profile(username):
 
     headers = {
@@ -190,27 +271,22 @@ def get_tiktok_profile(username):
 
     data = response.json()
 
-    print(
-        "API RESPONSE TOP KEYS:",
-        list(data.keys()) if isinstance(data, dict) else "Not a dictionary",
-        flush=True
-    )
-
     if not isinstance(data, dict):
         return None
 
+    print(
+        "API RESPONSE TOP KEYS:",
+        list(data.keys()),
+        flush=True
+    )
+
     if str(data.get("status_code")) != "0":
-
-        print("API unsuccessful", flush=True)
-
+        print("API UNSUCCESSFUL", flush=True)
         return None
 
     user = data.get("user") or {}
 
     if not user:
-
-        print("NO USER DATA FOUND", flush=True)
-
         return None
 
     print(
@@ -219,12 +295,12 @@ def get_tiktok_profile(username):
         flush=True
     )
 
-    # المصدر الجديد أولاً
+    # المصدر الأساسي
     creation_timestamp = get_tiklive_creation_timestamp(
         username
     )
 
-    # المصدر القديم كخيار احتياطي
+    # المصدر الاحتياطي
     if creation_timestamp is None:
 
         print(
@@ -253,78 +329,16 @@ def get_tiktok_profile(username):
     }
 
 
-# تنسيق الأرقام
-def format_number(value):
+# ==============================
+# تحويل تاريخ الإنشاء
+# ==============================
 
-    if value is None or value == "":
-        return None
-
-    try:
-        return f"{int(value):,}"
-
-    except (ValueError, TypeError):
-        return str(value)
-
-
-# تنسيق نوع الحساب
-def format_account_type(value):
-
-    if value is None or value == "":
-        return "غير متوفر"
-
-    # لا نفترض معنى الأرقام دون تعريف موثوق
-    if isinstance(value, (int, float)):
-        return f"قيمة المصدر: {value}"
-
-    value = str(value).strip()
-
-    translations = {
-        "personal": "حساب شخصي",
-        "business": "حساب أعمال",
-        "creator": "حساب منشئ محتوى",
-        "private": "حساب شخصي خاص",
-        "public": "حساب عام"
-    }
-
-    return translations.get(
-        value.lower(),
-        value
-    )
-
-
-# تنسيق حالة التوثيق
-def format_verification(user):
-
-    verified = user.get("verified")
-
-    if verified is None:
-        verified = user.get("is_verified")
-
-    if verified is True:
-        status = "موثق ☑️"
-
-    elif verified is False:
-        status = "غير موثق"
-
-    else:
-        status = "غير معروف من مصدر البيانات"
-
-    verification_type = user.get("verification_type")
-
-    if verification_type not in (None, ""):
-
-        status += f"\n   نوع التوثيق من المصدر: {verification_type}"
-
-    return status
-
-
-# تحويل تاريخ الإنشاء إلى توقيت السعودية
 def format_creation_date(timestamp):
 
     if timestamp is None or timestamp == "":
 
         return [
-            "⚠️ تاريخ إنشاء الحساب: غير متوفر من مصدر البيانات."
+            "⚠️ تاريخ الإنشاء: غير متوفر من مصدر البيانات."
         ]
 
     try:
@@ -387,26 +401,38 @@ def format_creation_date(timestamp):
         )
 
         return [
-            "⚠️ تعذر قراءة تاريخ إنشاء الحساب."
+            "⚠️ تعذر قراءة تاريخ الإنشاء."
         ]
 
 
+# ==============================
 # تنسيق معلومات الحساب
+# ==============================
+
 def format_profile(profile):
 
     user = profile["user"]
 
+    nickname = user.get("nickname") or "غير متوفر"
+
+    unique_id = user.get("unique_id") or "غير متوفر"
+
+    uid = user.get("uid") or "غير متوفر"
+
+    sec_uid = user.get("sec_uid") or "غير متوفر"
+
     lines = [
         "📊 معلومات حساب تيك توك",
-        "━━━━━━━━━━━━━━",
-        f"👤 الاسم: {user.get('nickname') or 'غير متوفر'}",
-        f"🔗 اليوزر: @{user.get('unique_id') or 'غير متوفر'}",
-        f"🆔 ID: {user.get('uid') or 'غير متوفر'}",
-        f"🔐 Sec UID: {user.get('sec_uid') or 'غير متوفر'}",
-        "━━━━━━━━━━━━━━",
+        "━━━━━━━━━━━━━━━━━━",
+        f"👤 الاسم: {nickname}",
+        f"🔗 اليوزر: @{unique_id}",
+        f"🆔 ID: {uid}",
+        f"🔐 Sec UID: {sec_uid}",
+        "━━━━━━━━━━━━━━━━━━",
         "📈 إحصائيات الحساب"
     ]
 
+    # الإحصائيات
     stats = [
         ("👥 المتابعون", "follower_count"),
         ("➡️ المتابَعون", "following_count"),
@@ -425,20 +451,27 @@ def format_profile(profile):
         if value is not None:
             lines.append(f"{label}: {value}")
 
+    # الملف الشخصي
     lines.extend([
-        "━━━━━━━━━━━━━━",
+        "━━━━━━━━━━━━━━━━━━",
         "📝 معلومات الملف الشخصي",
         f"📄 النبذة: {user.get('signature') or 'لا توجد نبذة'}"
     ])
 
     # نوع الحساب
-    lines.append(
-        f"👤 نوع الحساب: {format_account_type(user.get('account_type'))}"
+    account_type = format_account_type(
+        user.get("account_type")
     )
 
-    # حالة التوثيق
     lines.append(
-        f"✅ حالة التوثيق: {format_verification(user)}"
+        f"👤 نوع الحساب: {account_type}"
+    )
+
+    # التوثيق
+    verification = format_verification(user)
+
+    lines.append(
+        f"✅ حالة التوثيق: {verification}"
     )
 
     # معلومات إضافية
@@ -450,12 +483,27 @@ def format_profile(profile):
         ("📺 رقم البث", "room_id")
     ]
 
+    extra_details = []
+
     for label, key in details:
 
         value = user.get(key)
 
-        if value is not None and value != "":
-            lines.append(f"{label}: {value}")
+        if is_empty_or_zero(value):
+            continue
+
+        extra_details.append(
+            f"{label}: {value}"
+        )
+
+    if extra_details:
+
+        lines.extend([
+            "━━━━━━━━━━━━━━━━━━",
+            "ℹ️ تفاصيل إضافية"
+        ])
+
+        lines.extend(extra_details)
 
     # الخصوصية
     private = user.get("private_account")
@@ -465,26 +513,34 @@ def format_profile(profile):
 
     if private is not None:
 
-        privacy = "خاص 🔒" if private else "عام 🌐"
+        if private is True or str(private).lower() in ("true", "1"):
+            privacy = "خاص 🔒"
+
+        elif private is False or str(private).lower() in ("false", "0"):
+            privacy = "عام 🌐"
+
+        else:
+            privacy = "غير محدد"
 
         lines.append(
             f"🔒 خصوصية الحساب: {privacy}"
         )
 
     # ظهور قائمة المتابعة
-    visibility = (user.get("privacy_setting") or {}).get(
-        "following_visibility"
-    )
+    visibility = (
+        user.get("privacy_setting") or {}
+    ).get("following_visibility")
 
-    if visibility is not None:
+    # عرض القيم النصية المفهومة فقط
+    if visibility is not None and not str(visibility).isdigit():
 
         lines.append(
-            f"👁️ إعداد ظهور قائمة المتابعة: {visibility}"
+            f"👁️ ظهور قائمة المتابعة: {visibility}"
         )
 
-    # معلومات إنشاء الحساب
+    # تاريخ إنشاء الحساب
     lines.extend([
-        "━━━━━━━━━━━━━━",
+        "━━━━━━━━━━━━━━━━━━",
         "📅 معلومات إنشاء الحساب"
     ])
 
@@ -494,12 +550,7 @@ def format_profile(profile):
         )
     )
 
-    # معلومات إضافية وروابط الحسابات
-    lines.extend([
-        "━━━━━━━━━━━━━━",
-        "ℹ️ معلومات إضافية"
-    ])
-
+    # الحسابات المرتبطة
     extra_fields = [
         ("📸 معرف إنستغرام", "ins_id"),
         ("🐦 معرف تويتر", "twitter_id"),
@@ -507,29 +558,45 @@ def format_profile(profile):
         ("▶️ اسم قناة يوتيوب", "youtube_channel_title")
     ]
 
+    social_details = []
+
     for label, key in extra_fields:
 
         value = user.get(key)
 
-        if value:
-            lines.append(f"{label}: {value}")
+        if not is_empty_or_zero(value):
+
+            social_details.append(
+                f"{label}: {value}"
+            )
+
+    if social_details:
+
+        lines.extend([
+            "━━━━━━━━━━━━━━━━━━",
+            "🌐 الحسابات المرتبطة"
+        ])
+
+        lines.extend(social_details)
 
     lines.extend([
-        "━━━━━━━━━━━━━━",
+        "━━━━━━━━━━━━━━━━━━",
         "ℹ️ بعض البيانات الخاصة قد لا توفرها الخدمة."
     ])
 
     return "\n".join(lines)
 
 
+# ==============================
 # رسالة الترحيب
+# ==============================
+
 @bot.message_handler(commands=["start"])
 def start(message):
 
     print("START COMMAND RECEIVED", flush=True)
 
-    bot.reply_to(
-        message,
+    welcome = (
         "🎉 أهلاً بك في بوت معلومات TikTok\n\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
         "🔍 استكشف معلومات حسابات تيك توك بسهولة وسرعة.\n\n"
@@ -540,8 +607,13 @@ def start(message):
         "✨ نتمنى لك تجربة ممتعة!"
     )
 
+    bot.reply_to(message, welcome)
 
+
+# ==============================
 # استقبال اسم المستخدم
+# ==============================
+
 @bot.message_handler(func=lambda message: True)
 def handle_username(message):
 
@@ -551,7 +623,7 @@ def handle_username(message):
 
         bot.reply_to(
             message,
-            "أرسل اسم مستخدم صحيح."
+            "⚠️ أرسل يوزر تيك توك صحيح."
         )
 
         return
@@ -560,12 +632,6 @@ def handle_username(message):
 
     if username.startswith("@"):
         username = username[1:]
-
-    print(
-        "REQUESTED USERNAME:",
-        username,
-        flush=True
-    )
 
     if (
         not username
@@ -576,14 +642,21 @@ def handle_username(message):
 
         bot.reply_to(
             message,
-            "أرسل اسم مستخدم صحيح."
+            "⚠️ اسم المستخدم غير صحيح."
         )
 
         return
 
+    print(
+        "REQUESTED USERNAME:",
+        username,
+        flush=True
+    )
+
     status = bot.reply_to(
         message,
-        "⏳ جاري جلب معلومات الحساب العامة..."
+        "⏳ جاري البحث عن الحساب وجلب المعلومات...\n\n"
+        "يرجى الانتظار قليلاً."
     )
 
     try:
@@ -602,6 +675,7 @@ def handle_username(message):
 
         caption = format_profile(profile)
 
+        # إرسال صورة الحساب
         if profile.get("image"):
 
             try:
@@ -620,6 +694,7 @@ def handle_username(message):
                     flush=True
                 )
 
+        # إرسال المعلومات
         for start_index in range(0, len(caption), 4000):
 
             bot.send_message(
@@ -646,7 +721,8 @@ def handle_username(message):
         )
 
         bot.edit_message_text(
-            "⚠️ تعذر الاتصال بخدمة TikTok. حاول مرة أخرى.",
+            "⚠️ تعذر الاتصال بخدمة TikTok.\n"
+            "يرجى المحاولة مرة أخرى.",
             message.chat.id,
             status.message_id
         )
@@ -666,14 +742,20 @@ def handle_username(message):
         )
 
 
+# ==============================
 # الصفحة الرئيسية
+# ==============================
+
 @app.route("/", methods=["GET"])
 def home():
 
     return "TikTok Telegram Bot is running!"
 
 
+# ==============================
 # Webhook
+# ==============================
+
 @app.route("/" + SECRET, methods=["POST"])
 def webhook():
 
@@ -708,13 +790,19 @@ def webhook():
     return "Invalid request", 403
 
 
+# ==============================
 # تشغيل البوت
+# ==============================
+
 if __name__ == "__main__":
 
     webhook_url = RENDER_URL.rstrip("/") + "/" + SECRET
 
     bot.remove_webhook()
-    bot.set_webhook(url=webhook_url)
+
+    bot.set_webhook(
+        url=webhook_url
+    )
 
     print(
         "TELEGRAM WEBHOOK SET SUCCESSFULLY",
