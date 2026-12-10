@@ -5,6 +5,9 @@ import json
 import requests
 import telebot
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from flask import Flask, request
 
 TOKEN = os.getenv("BOT_TOKEN")
@@ -62,13 +65,41 @@ def get_tiktok_profile(username):
         print("API response contains no user data")
         return None
 
+    # البحث عن تاريخ إنشاء الحساب
+    creation_timestamp = None
+
+    possible_sources = [
+        user,
+        data,
+        user.get("user_info") or {}
+    ]
+
+    possible_keys = [
+        "createTime",
+        "create_time",
+        "create_time_utc",
+        "user_create_time"
+    ]
+
+    for source in possible_sources:
+        for key in possible_keys:
+            value = source.get(key)
+
+            if value is not None and value != "":
+                creation_timestamp = value
+                break
+
+        if creation_timestamp is not None:
+            break
+
     avatar = user.get("avatar_larger") or {}
     images = avatar.get("url_list") or []
     image = images[0] if images else None
 
     return {
         "user": user,
-        "image": image
+        "image": image,
+        "creation_timestamp": creation_timestamp
     }
 
 
@@ -80,6 +111,69 @@ def format_number(value):
         return f"{int(value):,}"
     except (ValueError, TypeError):
         return str(value)
+
+
+def format_creation_date(timestamp):
+    if timestamp is None or timestamp == "":
+        return [
+            "⚠️ تاريخ إنشاء الحساب: غير متوفر من مصدر البيانات."
+        ]
+
+    try:
+        timestamp = float(timestamp)
+
+        # تحويل المللي ثانية إلى ثوانٍ
+        if timestamp > 100000000000:
+            timestamp /= 1000
+
+        dt = datetime.fromtimestamp(
+            timestamp,
+            tz=ZoneInfo("Asia/Riyadh")
+        )
+
+        days = [
+            "الاثنين",
+            "الثلاثاء",
+            "الأربعاء",
+            "الخميس",
+            "الجمعة",
+            "السبت",
+            "الأحد"
+        ]
+
+        months = [
+            "يناير",
+            "فبراير",
+            "مارس",
+            "أبريل",
+            "مايو",
+            "يونيو",
+            "يوليو",
+            "أغسطس",
+            "سبتمبر",
+            "أكتوبر",
+            "نوفمبر",
+            "ديسمبر"
+        ]
+
+        hour = dt.hour % 12
+        if hour == 0:
+            hour = 12
+
+        period = "صباحاً" if dt.hour < 12 else "مساءً"
+
+        return [
+            f"📅 يوم الإنشاء: {days[dt.weekday()]}",
+            f"🗓️ تاريخ الإنشاء: {dt.day:02d} {months[dt.month - 1]} {dt.year}",
+            f"🕒 ساعة الإنشاء: {hour:02d}:{dt.minute:02d} {period}",
+            f"⏱️ الدقيقة: {dt.minute:02d}",
+            "🇸🇦 التوقيت: السعودية"
+        ]
+
+    except (ValueError, TypeError, OSError, OverflowError):
+        return [
+            "⚠️ تعذر قراءة تاريخ إنشاء الحساب."
+        ]
 
 
 def format_profile(profile):
@@ -158,6 +252,19 @@ def format_profile(profile):
             f"✅ حالة التوثيق: {'موثق' if verification else 'غير موثق'}"
         )
 
+    # معلومات إنشاء الحساب
+    lines.extend([
+        "━━━━━━━━━━━━━━",
+        "📅 معلومات إنشاء الحساب"
+    ])
+
+    creation_info = format_creation_date(
+        profile.get("creation_timestamp")
+    )
+
+    lines.extend(creation_info)
+
+    # معلومات إضافية
     lines.extend([
         "━━━━━━━━━━━━━━",
         "ℹ️ معلومات إضافية"
@@ -177,9 +284,7 @@ def format_profile(profile):
 
     lines.extend([
         "━━━━━━━━━━━━━━",
-        "ℹ️ بعض البيانات مثل البريد والهاتف الخاص "
-        "وتاريخ إنشاء الحساب والمنطقة وقائمة الأصدقاء "
-        "قد لا توفرها الخدمة."
+        "ℹ️ بعض البيانات الخاصة قد لا توفرها الخدمة."
     ])
 
     return "\n".join(lines)
