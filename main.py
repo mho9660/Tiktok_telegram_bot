@@ -4,7 +4,7 @@ import hashlib
 import requests
 import telebot
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from flask import Flask, request
 
@@ -28,7 +28,15 @@ SECRET = hashlib.sha256(TOKEN.encode()).hexdigest()[:32]
 API_HOST = "scraptik.p.rapidapi.com"
 API_URL = f"https://{API_HOST}/get-user"
 
-TIKLIVE_API_URL = "https://api.tikliveapi.com/userinfo-by-username/"
+TIKLIVE_API_URL = (
+    "https://api.tikliveapi.com/userinfo-by-username/"
+)
+
+TIKLIVE_POSTS_URL = (
+    "https://api.tikliveapi.com/user-posts/"
+)
+
+SAUDI_TZ = ZoneInfo("Asia/Riyadh")
 
 
 # ==============================
@@ -43,7 +51,7 @@ def format_number(value):
     try:
         return f"{int(value):,}"
 
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return str(value)
 
 
@@ -59,6 +67,26 @@ def is_empty_or_zero(value):
         return True
 
     return False
+
+
+def to_number(value):
+
+    if value is None or isinstance(value, bool):
+        return None
+
+    try:
+        return float(value)
+
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def format_percentage(value):
+
+    if value is None:
+        return "غير متوفر"
+
+    return f"{value:.2f}%"
 
 
 def format_account_type(value):
@@ -77,7 +105,7 @@ def format_account_type(value):
     value = str(value).strip()
 
     if value.isdigit():
-        return "غير محدد"
+        return f"رمز المصدر: {value} (غير مفسر)"
 
     return translations.get(value.lower(), value)
 
@@ -107,6 +135,28 @@ def format_privacy(value):
         return "عام 🌐"
 
     return "غير محدد"
+
+
+def format_source_setting(value):
+
+    if value is None or value == "":
+        return "غير محدد من المصدر"
+
+    if isinstance(value, bool):
+        return "مفعل" if value else "غير مفعل"
+
+    if isinstance(value, str):
+
+        normalized = value.strip().lower()
+
+        if normalized in ("true", "yes", "enabled", "on"):
+            return "مفعل"
+
+        if normalized in ("false", "no", "disabled", "off"):
+            return "غير مفعل"
+
+    # لا نفسر الرموز الرقمية دون توثيق
+    return f"رمز المصدر: {value} (الدلالة غير مؤكدة)"
 
 
 # ==============================
@@ -159,39 +209,37 @@ COUNTRY_NAMES = {
 def get_account_country(user):
 
     country = (
-        user.get("region")
+        user.get("country_code")
         or user.get("country")
-        or user.get("country_code")
         or user.get("region_code")
     )
 
     if not country:
-        return "غير محدد", "غير متوفر"
+        return "غير متوفر من المصدر"
 
     country = str(country).strip()
 
     if not country:
-        return "غير محدد", "غير متوفر"
+        return "غير متوفر من المصدر"
 
-    country_name = COUNTRY_NAMES.get(country.upper(), country)
-
-    return country_name, "موجود في بيانات المصدر"
+    return COUNTRY_NAMES.get(country.upper(), country)
 
 
 # ==============================
-# تحديد لغة الحساب
+# تحديد لغة النبذة
 # ==============================
 
 def get_account_language(user):
 
+    # signature_language يخص لغة النبذة بحسب اسم الحقل
     language = (
-        user.get("language")
+        user.get("signature_language")
+        or user.get("language")
         or user.get("lang")
-        or user.get("preferred_language")
     )
 
     if not language:
-        return "غير محددة"
+        return "غير متوفرة من المصدر"
 
     language = str(language).strip().lower()
 
@@ -219,7 +267,7 @@ def get_account_language(user):
 
 
 # ==============================
-# تحديد تصنيف نشاط الحساب
+# تصنيف الحساب
 # ==============================
 
 def get_account_category(user):
@@ -227,12 +275,12 @@ def get_account_category(user):
     category = user.get("category")
 
     if category is None or str(category).strip() == "":
-        return "غير محدد"
+        return "غير محدد من المصدر"
 
     category = str(category).strip()
 
     if category.isdigit():
-        return "غير محدد"
+        return f"رمز المصدر: {category} (غير مفسر)"
 
     return category
 
@@ -281,6 +329,106 @@ def find_creation_timestamp(data):
 
 
 # ==============================
+# تحويل التاريخ
+# ==============================
+
+def timestamp_to_datetime(timestamp):
+
+    if timestamp is None or timestamp == "":
+        return None
+
+    try:
+
+        timestamp = float(timestamp)
+
+        if timestamp > 100000000000:
+            timestamp /= 1000
+
+        return datetime.fromtimestamp(
+            timestamp,
+            tz=SAUDI_TZ
+        )
+
+    except (ValueError, TypeError, OSError, OverflowError):
+        return None
+
+
+def format_creation_date(timestamp):
+
+    dt = timestamp_to_datetime(timestamp)
+
+    if dt is None:
+        return [
+            "⚠️ تاريخ الإنشاء: غير متوفر من مصدر البيانات."
+        ]
+
+    days = [
+        "الاثنين",
+        "الثلاثاء",
+        "الأربعاء",
+        "الخميس",
+        "الجمعة",
+        "السبت",
+        "الأحد"
+    ]
+
+    months = [
+        "يناير",
+        "فبراير",
+        "مارس",
+        "أبريل",
+        "مايو",
+        "يونيو",
+        "يوليو",
+        "أغسطس",
+        "سبتمبر",
+        "أكتوبر",
+        "نوفمبر",
+        "ديسمبر"
+    ]
+
+    hour = dt.hour % 12
+
+    if hour == 0:
+        hour = 12
+
+    period = "صباحاً" if dt.hour < 12 else "مساءً"
+
+    return [
+        f"📅 يوم الإنشاء: {days[dt.weekday()]}",
+        f"🗓️ تاريخ الإنشاء: {dt.day:02d} {months[dt.month - 1]} {dt.year}",
+        f"🕒 ساعة الإنشاء: {hour:02d}:{dt.minute:02d}:{dt.second:02d} {period}",
+        "🇸🇦 التوقيت: السعودية"
+    ]
+
+
+# ==============================
+# عمر الحساب
+# ==============================
+
+def format_account_age(timestamp):
+
+    created = timestamp_to_datetime(timestamp)
+
+    if created is None:
+        return ["⏳ عمر الحساب: غير متوفر"]
+
+    now = datetime.now(SAUDI_TZ)
+
+    if created > now:
+        return ["⚠️ تاريخ إنشاء الحساب غير صالح."]
+
+    age_days = (now.date() - created.date()).days
+
+    age_years = age_days / 365.2425
+
+    return [
+        f"⏳ عمر الحساب: {age_days:,} يوم",
+        f"📆 عمر الحساب بالسنوات: {age_years:.2f} سنة"
+    ]
+
+
+# ==============================
 # جلب معلومات TikLiveAPI
 # ==============================
 
@@ -288,7 +436,10 @@ def get_tiklive_profile(username):
 
     if not TIKLIVE_API_KEY:
 
-        print("TIKLIVE API KEY NOT CONFIGURED", flush=True)
+        print(
+            "TIKLIVE API KEY NOT CONFIGURED",
+            flush=True
+        )
 
         return None
 
@@ -366,7 +517,6 @@ def get_tiklive_profile(username):
                 "createTime": timestamp,
                 "verified": user.get("verified"),
                 "privateAccount": user.get("privateAccount"),
-                "UserStoryStatus": user.get("UserStoryStatus"),
                 "stats_available": bool(stats)
             },
             flush=True
@@ -390,6 +540,350 @@ def get_tiklive_profile(username):
 
 
 # ==============================
+# جلب منشورات الحساب
+# ==============================
+
+def get_tiklive_posts(userid):
+
+    if not TIKLIVE_API_KEY:
+        return None
+
+    if not userid:
+        return None
+
+    headers = {
+        "X-Api-Key": TIKLIVE_API_KEY
+    }
+
+    params = {
+        "userid": str(userid),
+        "count": 35
+    }
+
+    try:
+
+        print(
+            "STARTING TIKLIVE POSTS REQUEST",
+            flush=True
+        )
+
+        response = requests.get(
+            TIKLIVE_POSTS_URL,
+            headers=headers,
+            params=params,
+            timeout=30
+        )
+
+        print(
+            "TIKLIVE POSTS HTTP:",
+            response.status_code,
+            flush=True
+        )
+
+        response.raise_for_status()
+
+        data = response.json()
+
+        if not isinstance(data, dict):
+            return None
+
+        if data.get("message"):
+
+            print(
+                "TIKLIVE POSTS MESSAGE:",
+                data.get("message"),
+                flush=True
+            )
+
+            return None
+
+        videos = data.get("videos") or []
+
+        if not isinstance(videos, list):
+            videos = []
+
+        print(
+            "TIKLIVE POSTS RECEIVED:",
+            len(videos),
+            flush=True
+        )
+
+        if videos:
+            print(
+                "TIKLIVE FIRST POST KEYS:",
+                list(videos[0].keys()),
+                flush=True
+            )
+
+        return {
+            "videos": videos,
+            "hasMore": data.get("hasMore"),
+            "cursor": data.get("cursor")
+        }
+
+    except Exception as error:
+
+        print(
+            "TIKLIVE POSTS ERROR:",
+            str(error),
+            flush=True
+        )
+
+        return None
+
+
+# ==============================
+# تحليل إحصائيات المنشورات
+# ==============================
+
+def analyze_posts(posts_data):
+
+    if not posts_data:
+        return None
+
+    videos = posts_data.get("videos") or []
+
+    if not videos:
+        return None
+
+    valid_views = []
+    valid_likes = []
+    valid_interactions = []
+    post_dates = []
+
+    total_views = 0
+    total_likes = 0
+    total_comments = 0
+    total_shares = 0
+
+    for video in videos:
+
+        if not isinstance(video, dict):
+            continue
+
+        views = to_number(video.get("play_count"))
+        likes = to_number(video.get("digg_count"))
+        comments = to_number(video.get("comment_count"))
+        shares = to_number(video.get("share_count"))
+
+        if views is not None and views >= 0:
+
+            valid_views.append(views)
+            total_views += views
+
+        if likes is not None and likes >= 0:
+
+            valid_likes.append(likes)
+            total_likes += likes
+
+        if comments is not None and comments >= 0:
+            total_comments += comments
+
+        if shares is not None and shares >= 0:
+            total_shares += shares
+
+        if (
+            views is not None
+            and views > 0
+            and likes is not None
+            and comments is not None
+            and shares is not None
+        ):
+
+            valid_interactions.append(
+                likes + comments + shares
+            )
+
+        created = timestamp_to_datetime(
+            video.get("create_time")
+        )
+
+        if created:
+            post_dates.append(created)
+
+    if not videos:
+        return None
+
+    average_views = (
+        sum(valid_views) / len(valid_views)
+        if valid_views else None
+    )
+
+    average_likes = (
+        sum(valid_likes) / len(valid_likes)
+        if valid_likes else None
+    )
+
+    engagement_rate = None
+
+    if total_views > 0:
+
+        engagement_rate = (
+            (
+                total_likes
+                + total_comments
+                + total_shares
+            ) / total_views
+        ) * 100
+
+    now = datetime.now(SAUDI_TZ)
+
+    last_30_days = now - timedelta(days=30)
+
+    recent_posts = [
+        date for date in post_dates
+        if last_30_days <= date <= now
+    ]
+
+    post_dates.sort(reverse=True)
+
+    latest_post = post_dates[0] if post_dates else None
+
+    average_interval = None
+
+    if len(post_dates) >= 2:
+
+        newest = post_dates[0]
+        oldest = post_dates[-1]
+
+        total_span = (
+            newest - oldest
+        ).total_seconds() / 86400
+
+        average_interval = (
+            total_span / (len(post_dates) - 1)
+        )
+
+    return {
+        "sample_count": len(videos),
+        "views_count": len(valid_views),
+        "likes_count": len(valid_likes),
+        "total_views": total_views,
+        "total_likes": total_likes,
+        "total_comments": total_comments,
+        "total_shares": total_shares,
+        "average_views": average_views,
+        "average_likes": average_likes,
+        "engagement_rate": engagement_rate,
+        "recent_posts": len(recent_posts),
+        "latest_post": latest_post,
+        "average_interval": average_interval
+    }
+
+
+# ==============================
+# تنسيق تحليل المنشورات
+# ==============================
+
+def format_post_analysis(profile):
+
+    analysis = profile.get("post_analysis")
+
+    lines = [
+        "━━━━━━━━━━━━━━━━━━",
+        "📊 تحليل أداء المنشورات"
+    ]
+
+    if not analysis:
+
+        lines.append(
+            "⚠️ لم تتوفر بيانات منشورات كافية للتحليل."
+        )
+
+        return lines
+
+    lines.append(
+        f"📦 حجم العينة: {analysis['sample_count']} منشور"
+    )
+
+    if analysis["average_views"] is not None:
+
+        lines.append(
+            "👁️ متوسط المشاهدات: "
+            + format_number(round(analysis["average_views"]))
+        )
+
+    else:
+        lines.append("👁️ متوسط المشاهدات: غير متوفر")
+
+    if analysis["average_likes"] is not None:
+
+        lines.append(
+            "❤️ متوسط الإعجابات: "
+            + format_number(round(analysis["average_likes"]))
+        )
+
+    else:
+        lines.append("❤️ متوسط الإعجابات: غير متوفر")
+
+    if analysis["engagement_rate"] is not None:
+
+        lines.append(
+            "📈 معدل التفاعل التقريبي: "
+            + format_percentage(analysis["engagement_rate"])
+        )
+
+    else:
+        lines.append(
+            "📈 معدل التفاعل: غير متوفر"
+        )
+
+    lines.extend([
+        "💬 إجمالي التعليقات في العينة: "
+        + format_number(analysis["total_comments"]),
+
+        "🔁 إجمالي المشاركات في العينة: "
+        + format_number(analysis["total_shares"]),
+
+        "👁️ إجمالي المشاهدات في العينة: "
+        + format_number(analysis["total_views"]),
+
+        "❤️ إجمالي الإعجابات في العينة: "
+        + format_number(analysis["total_likes"])
+    ])
+
+    lines.extend([
+        "━━━━━━━━━━━━━━━━━━",
+        "📅 نشاط النشر"
+    ])
+
+    if analysis["latest_post"]:
+
+        latest = analysis["latest_post"]
+
+        lines.append(
+            "🆕 آخر منشور: "
+            + latest.strftime("%Y-%m-%d %H:%M")
+        )
+
+    else:
+        lines.append("🆕 آخر منشور: غير متوفر")
+
+    lines.append(
+        "📆 منشورات آخر 30 يومًا ضمن العينة: "
+        + str(analysis["recent_posts"])
+    )
+
+    if analysis["average_interval"] is not None:
+
+        lines.append(
+            "⏱️ متوسط الفاصل بين المنشورات: "
+            + f"{analysis['average_interval']:.1f} يوم"
+        )
+
+    else:
+        lines.append(
+            "⏱️ متوسط الفاصل بين المنشورات: غير كافٍ للحساب"
+        )
+
+    lines.append(
+        "ℹ️ التحليل مبني على أحدث المنشورات المتاحة فقط."
+    )
+
+    return lines
+
+
+# ==============================
 # جلب معلومات حساب TikTok
 # ==============================
 
@@ -405,7 +899,10 @@ def get_tiktok_profile(username):
         "compact": "0"
     }
 
-    print("STARTING RAPIDAPI REQUEST", flush=True)
+    print(
+        "STARTING RAPIDAPI REQUEST",
+        flush=True
+    )
 
     response = requests.get(
         API_URL,
@@ -434,7 +931,12 @@ def get_tiktok_profile(username):
     )
 
     if str(data.get("status_code")) != "0":
-        print("API UNSUCCESSFUL", flush=True)
+
+        print(
+            "API UNSUCCESSFUL",
+            flush=True
+        )
+
         return None
 
     user = data.get("user") or {}
@@ -457,8 +959,7 @@ def get_tiktok_profile(username):
                 "country",
                 "country_code",
                 "region_code",
-                "language",
-                "lang",
+                "signature_language",
                 "account_type",
                 "category"
             )
@@ -467,15 +968,17 @@ def get_tiktok_profile(username):
         flush=True
     )
 
-    # جلب جميع بيانات TikLiveAPI بطلب واحد
+    # جلب بيانات TikLiveAPI
     tiklive_data = get_tiklive_profile(username)
 
     creation_timestamp = None
 
     if tiklive_data:
-        creation_timestamp = tiklive_data.get("creation_timestamp")
+        creation_timestamp = tiklive_data.get(
+            "creation_timestamp"
+        )
 
-    # المصدر الاحتياطي لتاريخ الإنشاء
+    # مصدر احتياطي لتاريخ الإنشاء
     if creation_timestamp is None:
 
         print(
@@ -491,6 +994,22 @@ def get_tiktok_profile(username):
         flush=True
     )
 
+    # جلب منشورات الحساب بطلب واحد
+    posts_data = None
+
+    if tiklive_data:
+
+        tiklive_user = tiklive_data.get("user") or {}
+
+        userid = (
+            tiklive_user.get("id")
+            or user.get("uid")
+        )
+
+        posts_data = get_tiklive_posts(userid)
+
+    post_analysis = analyze_posts(posts_data)
+
     avatar = user.get("avatar_larger") or {}
 
     images = avatar.get("url_list") or []
@@ -501,83 +1020,10 @@ def get_tiktok_profile(username):
         "user": user,
         "image": image,
         "creation_timestamp": creation_timestamp,
-        "tiklive": tiklive_data
+        "tiklive": tiklive_data,
+        "posts": posts_data,
+        "post_analysis": post_analysis
     }
-
-
-# ==============================
-# تحويل تاريخ الإنشاء
-# ==============================
-
-def format_creation_date(timestamp):
-
-    if timestamp is None or timestamp == "":
-        return [
-            "⚠️ تاريخ الإنشاء: غير متوفر من مصدر البيانات."
-        ]
-
-    try:
-
-        timestamp = float(timestamp)
-
-        if timestamp > 100000000000:
-            timestamp /= 1000
-
-        dt = datetime.fromtimestamp(
-            timestamp,
-            tz=ZoneInfo("Asia/Riyadh")
-        )
-
-        days = [
-            "الاثنين",
-            "الثلاثاء",
-            "الأربعاء",
-            "الخميس",
-            "الجمعة",
-            "السبت",
-            "الأحد"
-        ]
-
-        months = [
-            "يناير",
-            "فبراير",
-            "مارس",
-            "أبريل",
-            "مايو",
-            "يونيو",
-            "يوليو",
-            "أغسطس",
-            "سبتمبر",
-            "أكتوبر",
-            "نوفمبر",
-            "ديسمبر"
-        ]
-
-        hour = dt.hour % 12
-
-        if hour == 0:
-            hour = 12
-
-        period = "صباحاً" if dt.hour < 12 else "مساءً"
-
-        return [
-            f"📅 يوم الإنشاء: {days[dt.weekday()]}",
-            f"🗓️ تاريخ الإنشاء: {dt.day:02d} {months[dt.month - 1]} {dt.year}",
-            f"🕒 ساعة الإنشاء: {hour:02d}:{dt.minute:02d}:{dt.second:02d} {period}",
-            "🇸🇦 التوقيت: السعودية"
-        ]
-
-    except (ValueError, TypeError, OSError, OverflowError) as error:
-
-        print(
-            "DATE CONVERSION ERROR:",
-            str(error),
-            flush=True
-        )
-
-        return [
-            "⚠️ تعذر قراءة تاريخ الإنشاء."
-        ]
 
 
 # ==============================
@@ -616,32 +1062,50 @@ def format_tiklive_stats(profile):
 
         if value is not None:
 
-            lines.append(f"{label}: {value}")
+            lines.append(
+                f"{label}: {value}"
+            )
 
             found_stats = True
 
     if not found_stats:
-        lines.append("⚠️ الإحصائيات غير متوفرة من المصدر.")
 
-    # حالة التوثيق من TikLiveAPI
+        lines.append(
+            "⚠️ الإحصائيات غير متوفرة من المصدر."
+        )
+
     verified = user.get("verified")
 
     if verified is not None:
 
         lines.append(
-            f"☑️ التوثيق حسب TikLiveAPI: {format_verification({'verified': verified})}"
+            "☑️ التوثيق حسب TikLiveAPI: "
+            + format_verification({"verified": verified})
         )
 
-    # حالة الخصوصية من TikLiveAPI
     private = user.get("privateAccount")
 
     if private is not None:
 
         lines.append(
-            f"🔒 الخصوصية حسب TikLiveAPI: {format_privacy(private)}"
+            "🔒 الخصوصية حسب TikLiveAPI: "
+            + format_privacy(private)
         )
 
-    # حالة القصص
+    # إعدادات التعليقات والدويتو والستيتش
+    settings = [
+        ("💬 إعدادات التعليقات", "commentSetting"),
+        ("🎵 إعدادات الدويتو", "duetSetting"),
+        ("✂️ إعدادات الستيتش", "stitchSetting")
+    ]
+
+    for label, key in settings:
+
+        lines.append(
+            f"{label}: "
+            + format_source_setting(user.get(key))
+        )
+
     story_status = user.get("UserStoryStatus")
 
     if story_status is not None:
@@ -654,6 +1118,56 @@ def format_tiklive_stats(profile):
 
 
 # ==============================
+# نسبة المتابعين إلى المتابَعين
+# ==============================
+
+def format_follow_ratio(profile):
+
+    tiklive = profile.get("tiklive") or {}
+    stats = tiklive.get("stats") or {}
+
+    followers = to_number(
+        stats.get("followerCount")
+    )
+
+    following = to_number(
+        stats.get("followingCount")
+    )
+
+    lines = [
+        "━━━━━━━━━━━━━━━━━━",
+        "👥 نسبة المتابعين"
+    ]
+
+    if followers is None or following is None:
+
+        lines.append(
+            "⚠️ لا تتوفر الأرقام اللازمة للحساب."
+        )
+
+        return lines
+
+    if following == 0:
+
+        lines.append(
+            "📊 عدد المتابعين أكبر من صفر، ولا يوجد متابَعون."
+        )
+
+        return lines
+
+    ratio = followers / following
+
+    percentage = ratio * 100
+
+    lines.extend([
+        f"📊 النسبة: {percentage:.2f}%",
+        f"👤 لكل حساب يتابعه: {ratio:.2f} متابع"
+    ])
+
+    return lines
+
+
+# ==============================
 # تنسيق معلومات الحساب
 # ==============================
 
@@ -661,13 +1175,33 @@ def format_profile(profile):
 
     user = profile["user"]
 
-    nickname = user.get("nickname") or "غير متوفر"
+    tiklive = profile.get("tiklive") or {}
 
-    unique_id = user.get("unique_id") or "غير متوفر"
+    tiklive_user = tiklive.get("user") or {}
 
-    uid = user.get("uid") or "غير متوفر"
+    nickname = (
+        user.get("nickname")
+        or tiklive_user.get("nickname")
+        or "غير متوفر"
+    )
 
-    sec_uid = user.get("sec_uid") or "غير متوفر"
+    unique_id = (
+        user.get("unique_id")
+        or tiklive_user.get("uniqueId")
+        or "غير متوفر"
+    )
+
+    uid = (
+        user.get("uid")
+        or tiklive_user.get("id")
+        or "غير متوفر"
+    )
+
+    sec_uid = (
+        user.get("sec_uid")
+        or tiklive_user.get("secUid")
+        or "غير متوفر"
+    )
 
     lines = [
         "📊 معلومات حساب تيك توك",
@@ -680,7 +1214,7 @@ def format_profile(profile):
         "📈 إحصائيات الحساب"
     ]
 
-    # إحصائيات RapidAPI الحالية
+    # إحصائيات RapidAPI
     stats = [
         ("👥 المتابعون", "follower_count"),
         ("➡️ المتابَعون", "following_count"),
@@ -697,35 +1231,49 @@ def format_profile(profile):
         value = format_number(user.get(key))
 
         if value is not None:
-            lines.append(f"{label}: {value}")
+
+            lines.append(
+                f"{label}: {value}"
+            )
 
     # الملف الشخصي
+    signature = (
+        user.get("signature")
+        or tiklive_user.get("signature")
+        or "لا توجد نبذة"
+    )
+
     lines.extend([
         "━━━━━━━━━━━━━━━━━━",
         "📝 معلومات الملف الشخصي",
-        f"📄 النبذة: {user.get('signature') or 'لا توجد نبذة'}"
+        f"📄 النبذة: {signature}"
     ])
 
-    # الهوية والموقع
+    # رابط السيرة الذاتية إن وجد
+    bio_link = tiklive_user.get("bioLink")
+
+    if isinstance(bio_link, dict):
+        bio_link = bio_link.get("link") or bio_link.get("url")
+
+    if bio_link:
+        lines.append(f"🔗 رابط النبذة: {bio_link}")
+
+    # معلومات البلد واللغة
     lines.extend([
         "━━━━━━━━━━━━━━━━━━",
         "🌍 هوية الحساب ومعلومات الموقع"
     ])
 
-    country, country_source = get_account_country(user)
+    country = get_account_country(user)
 
     lines.append(
-        f"🌐 بلد/منطقة الحساب: {country}"
-    )
-
-    lines.append(
-        f"🔎 مصدر تحديد البلد: {country_source}"
+        f"🌐 بلد الحساب: {country}"
     )
 
     language = get_account_language(user)
 
     lines.append(
-        f"🗣️ لغة الحساب: {language}"
+        f"🗣️ لغة النبذة حسب المصدر: {language}"
     )
 
     account_type = format_account_type(
@@ -742,13 +1290,13 @@ def format_profile(profile):
         f"🎯 تصنيف النشاط: {category}"
     )
 
-    # التوثيق: RapidAPI أولاً، ثم TikLiveAPI عند عدم توفره
+    # التوثيق
     verification = format_verification(user)
 
-    if verification == "غير محدد" and profile.get("tiklive"):
+    if verification == "غير محدد":
 
         verification = format_verification(
-            profile["tiklive"].get("user") or {}
+            tiklive_user
         )
 
     lines.append(
@@ -772,7 +1320,9 @@ def format_profile(profile):
         if is_empty_or_zero(value):
             continue
 
-        extra_details.append(f"{label}: {value}")
+        extra_details.append(
+            f"{label}: {value}"
+        )
 
     if extra_details:
 
@@ -783,41 +1333,53 @@ def format_profile(profile):
 
         lines.extend(extra_details)
 
-    # الخصوصية: RapidAPI أولاً، ثم TikLiveAPI عند عدم توفرها
+    # الخصوصية
     private = user.get("private_account")
 
     if private is None:
         private = user.get("is_private")
 
-    if private is None and profile.get("tiklive"):
+    if private is None:
+        private = tiklive_user.get("privateAccount")
 
-        private = (
-            profile["tiklive"].get("user") or {}
-        ).get("privateAccount")
-
-    if private is not None:
-
-        lines.append(
-            f"🔒 خصوصية الحساب: {format_privacy(private)}"
-        )
+    lines.extend([
+        "━━━━━━━━━━━━━━━━━━",
+        "🔒 إعدادات الخصوصية",
+        f"🔐 خصوصية الحساب: {format_privacy(private)}"
+    ])
 
     # ظهور قائمة المتابعة
-    visibility = (
-        user.get("privacy_setting") or {}
-    ).get("following_visibility")
+    privacy_settings = user.get("privacy_setting") or {}
 
-    if visibility is not None and not str(visibility).isdigit():
+    if isinstance(privacy_settings, dict):
 
-        lines.append(
-            f"👁️ ظهور قائمة المتابعة: {visibility}"
+        visibility = privacy_settings.get(
+            "following_visibility"
         )
 
-    # إحصائيات TikLiveAPI الإضافية
+        if visibility is not None:
+
+            lines.append(
+                "👁️ ظهور قائمة المتابعة: "
+                + format_source_setting(visibility)
+            )
+
+    # نسبة المتابعين
+    lines.extend(
+        format_follow_ratio(profile)
+    )
+
+    # إحصائيات TikLiveAPI
     lines.extend(
         format_tiklive_stats(profile)
     )
 
-    # تاريخ إنشاء الحساب
+    # تحليل المنشورات
+    lines.extend(
+        format_post_analysis(profile)
+    )
+
+    # تاريخ إنشاء الحساب وعمره
     lines.extend([
         "━━━━━━━━━━━━━━━━━━",
         "📅 معلومات إنشاء الحساب"
@@ -829,10 +1391,16 @@ def format_profile(profile):
         )
     )
 
+    lines.extend(
+        format_account_age(
+            profile.get("creation_timestamp")
+        )
+    )
+
     # الحسابات المرتبطة
     extra_fields = [
         ("📸 معرف إنستغرام", "ins_id"),
-        ("🐦 معرف تويتر", "twitter_id"),
+        ("🐦 معرف تويتر/X", "twitter_id"),
         ("▶️ معرف قناة يوتيوب", "youtube_channel_id"),
         ("▶️ اسم قناة يوتيوب", "youtube_channel_title")
     ]
@@ -841,7 +1409,10 @@ def format_profile(profile):
 
     for label, key in extra_fields:
 
-        value = user.get(key)
+        value = (
+            user.get(key)
+            or tiklive_user.get(key)
+        )
 
         if not is_empty_or_zero(value):
 
@@ -858,9 +1429,21 @@ def format_profile(profile):
 
         lines.extend(social_details)
 
+    else:
+
+        lines.extend([
+            "━━━━━━━━━━━━━━━━━━",
+            "🌐 الحسابات المرتبطة",
+            "لا توجد حسابات مرتبطة ظاهرة في بيانات المصدر."
+        ])
+
     lines.extend([
         "━━━━━━━━━━━━━━━━━━",
-        "ℹ️ بعض البيانات الخاصة قد لا توفرها الخدمة."
+        "ℹ️ ملاحظات:",
+        "• التحليل مبني على أحدث 35 منشوراً متاحاً كحد أقصى.",
+        "• معدل التفاعل تقديري وليس نسبة رسمية من TikTok.",
+        "• البلد ونوع الحساب والتصنيف لا تُفسر عند غياب بيانات موثوقة.",
+        "• رموز إعدادات الخصوصية الرقمية لا تعني حالة محددة دون توثيق."
     ])
 
     return "\n".join(lines)
@@ -873,7 +1456,10 @@ def format_profile(profile):
 @bot.message_handler(commands=["start"])
 def start(message):
 
-    print("START COMMAND RECEIVED", flush=True)
+    print(
+        "START COMMAND RECEIVED",
+        flush=True
+    )
 
     welcome = (
         "🎉 أهلاً بك في بوت معلومات TikTok\n\n"
@@ -886,7 +1472,10 @@ def start(message):
         "✨ نتمنى لك تجربة ممتعة!"
     )
 
-    bot.reply_to(message, welcome)
+    bot.reply_to(
+        message,
+        welcome
+    )
 
 
 # ==============================
@@ -896,7 +1485,10 @@ def start(message):
 @bot.message_handler(func=lambda message: True)
 def handle_username(message):
 
-    print("MESSAGE HANDLER STARTED", flush=True)
+    print(
+        "MESSAGE HANDLER STARTED",
+        flush=True
+    )
 
     if not message.text:
 
@@ -935,7 +1527,7 @@ def handle_username(message):
     status = bot.reply_to(
         message,
         "⏳ جاري البحث عن الحساب وجلب المعلومات...\n\n"
-        "يرجى الانتظار قليلاً."
+        "قد يستغرق الأمر بعض الوقت."
     )
 
     try:
@@ -973,7 +1565,7 @@ def handle_username(message):
                     flush=True
                 )
 
-        # إرسال المعلومات
+        # إرسال المعلومات على أجزاء
         for start_index in range(0, len(caption), 4000):
 
             bot.send_message(
@@ -1075,7 +1667,11 @@ def webhook():
 
 if __name__ == "__main__":
 
-    webhook_url = RENDER_URL.rstrip("/") + "/" + SECRET
+    webhook_url = (
+        RENDER_URL.rstrip("/")
+        + "/"
+        + SECRET
+    )
 
     bot.remove_webhook()
 
