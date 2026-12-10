@@ -439,6 +439,7 @@ def format_profile(profile):
     return "\n".join(lines)
 
 
+# رسالة الترحيب
 @bot.message_handler(commands=["start"])
 def start(message):
 
@@ -446,8 +447,14 @@ def start(message):
 
     bot.reply_to(
         message,
-        "مرحباً بك في بوت معلومات TikTok 👋\n\n"
-        "أرسل يوزر التيك توك الذي تريد معرفة معلوماته."
+        "🎉 أهلاً بك في بوت معلومات TikTok\n\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "🔍 استكشف معلومات حسابات تيك توك بسهولة وسرعة.\n\n"
+        "📩 أرسل يوزر التيك توك الذي تريد عرض معلوماته.\n\n"
+        "━━━━━━━━━━━━━━━━━━\n\n"
+        "👨‍💻 المطور الرسمي للبوت:\n"
+        "@j555i\n\n"
+        "✨ نتمنى لك تجربة ممتعة!"
     )
 
 
@@ -460,7 +467,7 @@ def handle_username(message):
 
         bot.reply_to(
             message,
-            "أرسل اسم مستخدم صحيح، مثال: @b4ug"
+            "أرسل اسم مستخدم صحيح."
         )
 
         return
@@ -485,7 +492,7 @@ def handle_username(message):
 
         bot.reply_to(
             message,
-            "أرسل اسم مستخدم صحيح، مثال: @b4ug"
+            "أرسل اسم مستخدم صحيح."
         )
 
         return
